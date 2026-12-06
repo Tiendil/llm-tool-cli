@@ -142,7 +142,7 @@ class TestEnumerateFiles:
             "@/z",
         ]
 
-    @pytest.mark.parametrize("pattern", ["**/*.py", "@/**/*.py", "**/a?.[pt][xy]", "**/[!b]*.py"])
+    @pytest.mark.parametrize("pattern", ["**/*.py", "@/**/*.py", "@//**//*.py", "**/a?.[pt][xy]", "**/[!b]*.py"])
     def test_glob_syntax_and_zero_directory_recursion(self, tmp_path: Path, pattern: str) -> None:
         (tmp_path / "nested").mkdir()
         for name in ["a1.py", "nested/a2.py", "b.txt"]:
@@ -209,7 +209,7 @@ class TestEnumerateFiles:
 
         assert enumerate_files(tmp_path, FileGlobPattern(pattern)).unwrap() == []
 
-    @pytest.mark.parametrize("pattern", ["", "../*", "@/../*", "@/a//b"])
+    @pytest.mark.parametrize("pattern", ["", "../*", "@/../*", "@/a/"])
     def test_invalid_patterns_preserve_diagnostics(self, tmp_path: Path, pattern: str) -> None:
         assert enumerate_files(tmp_path, FileGlobPattern(pattern)).is_err(InvalidProjectPath)
 

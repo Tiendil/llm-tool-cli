@@ -36,7 +36,7 @@ class TestPatternParts:
         assert failure.path == str(tmp_path / "src/*.py")
         assert failure.cause == cause
 
-    @pytest.mark.parametrize("pattern", ["", "../*", "@/../*", "@/a//b"])
+    @pytest.mark.parametrize("pattern", ["", "../*", "@/../*", "@/a/"])
     def test_invalid_path_is_not_a_pattern(self, tmp_path: Path, pattern: str) -> None:
         assert _pattern_parts(FileGlobPattern(pattern), ProjectRootPath(tmp_path)).is_err(InvalidProjectPath)
 
@@ -105,6 +105,8 @@ class TestMatchGlob:
             ("@/", "@/file", None),
             ("src/{**package}/{*module}.py", "@/src/core/api.py", {"package": "core", "module": "api"}),
             ("src/{**package}/{*module}.py", "@/src/api.py", {"package": "", "module": "api"}),
+            ("@//src//{**package}//{*module}.py", "@/src/core/api.py", {"package": "core", "module": "api"}),
+            ("@/src//{**package}//{*module}.py", "@/src/api.py", {"package": "", "module": "api"}),
             ("src/{**module_path}.py", "@/src/core/api.py", {"module_path": "core/api"}),
             ("src/{**module_path}.py", "@/src/api.py", {"module_path": "api"}),
             ("src/{*module}.py", "@/src/core/api.py", None),

@@ -27,7 +27,7 @@ class TestProjectPathInput:
 
 class TestResolveProjectPath:
     @pytest.mark.parametrize("kind", ["file", "directory", "missing"])
-    @pytest.mark.parametrize("value", ["@/nested/target", "./nested/target"])
+    @pytest.mark.parametrize("value", ["@/nested/target", "@//nested//target", "./nested/target"])
     def test_resolves_without_target_kind_requirements(self, tmp_path: Path, kind: str, value: str) -> None:
         target = tmp_path / "nested" / "target"
         target.parent.mkdir()
@@ -68,7 +68,7 @@ class TestResolveProjectPath:
     def test_resolves_root(self, tmp_path: Path, value: str, allow_absolute: bool) -> None:
         assert resolve_project_path(value, tmp_path, allow_absolute=allow_absolute).unwrap() == tmp_path
 
-    @pytest.mark.parametrize("value", ["@file", "@/../file", "@/a//b", "@/a/"])
+    @pytest.mark.parametrize("value", ["@file", "@/../file", "@//", "@/a/"])
     def test_preserves_invalid_identifier_diagnostic(self, tmp_path: Path, value: str) -> None:
         assert resolve_project_path(value, tmp_path).unwrap_err() == [InvalidProjectPath(path=value)]
 
@@ -79,7 +79,7 @@ class TestResolveProjectPath:
     def test_rejects_outside_filesystem_inputs(self, tmp_path: Path, value: str) -> None:
         assert resolve_project_path(value, tmp_path).unwrap_err() == [InvalidProjectPath(path=str(tmp_path / value))]
 
-    @pytest.mark.parametrize("value", ["@/link/file", "link/file"])
+    @pytest.mark.parametrize("value", ["@/link/file", "@/link//file", "link/file"])
     def test_rejects_symlink_inside_project(self, tmp_path: Path, value: str) -> None:
         target = tmp_path / "target"
         target.mkdir()
@@ -175,11 +175,11 @@ class TestNormalizePath:
     def test_normalizes_root(self, tmp_path: Path, value: str) -> None:
         assert normalize_path(value, tmp_path).unwrap() == "@/"
 
-    @pytest.mark.parametrize("value", ["@/nested/./child/../file", "@/nested/file"])
+    @pytest.mark.parametrize("value", ["@/nested/./child/../file", "@/nested/file", "@//nested//file"])
     def test_normalizes_identifier(self, tmp_path: Path, value: str) -> None:
         assert normalize_path(value, tmp_path).unwrap() == "@/nested/file"
 
-    @pytest.mark.parametrize("value", ["@file", "@/../file", "@/a//b", "@/a/"])
+    @pytest.mark.parametrize("value", ["@file", "@/../file", "@//", "@/a/"])
     def test_preserves_invalid_identifier_diagnostic(self, tmp_path: Path, value: str) -> None:
         assert normalize_path(value, tmp_path).unwrap_err() == [InvalidProjectPath(path=value)]
 
@@ -723,7 +723,9 @@ class TestResolveRootAnchoredPath:
 
         assert resolve_root_anchored_path("@/directory", ProjectRootPath(tmp_path)).unwrap() == target
 
-    @pytest.mark.parametrize("relative", ["missing/file", "LICENSE", "notes/Заметки проекта.md", "~/file"])
+    @pytest.mark.parametrize(
+        "relative", ["missing/file", "missing//file", "LICENSE", "notes/Заметки проекта.md", "~/file"]
+    )
     def test_accepts_missing_target_and_preserves_segment_text(self, tmp_path: Path, relative: str) -> None:
         target = tmp_path / relative
 
@@ -745,7 +747,7 @@ class TestResolveRootAnchoredPath:
             resolve_root_anchored_path("@/./outside/../file", ProjectRootPath(tmp_path)).unwrap() == tmp_path / "file"
         )
 
-    @pytest.mark.parametrize("value", ["", "file", "@file", "@/a//b", "@/a/", "@/../a"])
+    @pytest.mark.parametrize("value", ["", "file", "@file", "@//", "@/a/", "@/../a"])
     def test_invalid_identifier_preserves_lexical_diagnostic(self, tmp_path: Path, value: str) -> None:
         failures = resolve_root_anchored_path(value, ProjectRootPath(tmp_path)).unwrap_err()
 

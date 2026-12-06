@@ -13,21 +13,23 @@ _PROJECT_ROOT_PREFIX = "@/"
 def normalize_project_path_id(value: str) -> Result[ProjectPathId]:
     """Normalize a root-anchored identifier without accessing the filesystem.
 
-    Remove ``.`` and resolve ``..`` lexically, representing the root as ``@/``.
-    Reject missing ``@/``, empty segments, and traversal above the root with
-    ``Err([InvalidProjectPath(...)])``. Preserve all other segment text.
+    Collapse redundant separators, remove ``.``, and resolve ``..`` lexically,
+    representing the root as ``@/``.
+    Reject missing ``@/``, trailing separators except for the root identifier,
+    and traversal above the root with ``Err([InvalidProjectPath(...)])``.
+    Preserve all other segment text.
     """
     if not value.startswith(_PROJECT_ROOT_PREFIX):
         return Err([InvalidProjectPath(path=value)])
     if value == _PROJECT_ROOT_PREFIX:
         return Ok(ProjectPathId(value))
+    if value.endswith("/"):
+        return Err([InvalidProjectPath(path=value)])
 
     parts: list[str] = []
     for part in value.removeprefix(_PROJECT_ROOT_PREFIX).split("/"):
         match part:
-            case "":
-                return Err([InvalidProjectPath(path=value)])
-            case ".":
+            case "" | ".":
                 continue
             case "..":
                 if not parts:

@@ -119,9 +119,8 @@ class TestIsProjectPathId:
             " @/file",
             "@/..",
             "@//",
-            "@//file",
-            "@/a//b",
             "@/a/",
+            "@/a//",
             "@/../a",
             "@/a/../../a",
         ],
@@ -129,7 +128,7 @@ class TestIsProjectPathId:
     def test_rejects_malformed_project_paths(self, value: str) -> None:
         assert not is_project_path_id(value)
 
-    @pytest.mark.parametrize("value", ["@/.", "@/a/..", "@/./a", "@/a/.", "@/a/../b", "@/a/b/.."])
+    @pytest.mark.parametrize("value", ["@/.", "@/a/..", "@/./a", "@/a/.", "@/a/../b", "@/a/b/..", "@//file", "@/a//b"])
     def test_rejects_paths_requiring_normalization(self, value: str) -> None:
         assert not is_project_path_id(value)
 
@@ -148,6 +147,11 @@ class TestNormalizeProjectPathId:
             ("@/a/../.", "@/"),
             ("@/a/b/../..", "@/"),
             ("@/file", "@/file"),
+            ("@//file", "@/file"),
+            ("@/a//b", "@/a/b"),
+            ("@/a///./b/../c", "@/a/c"),
+            ("@/a//..", "@/"),
+            ("@/ directory // file ", "@/ directory / file "),
             ("@/a/./b/../c", "@/a/c"),
             ("@/./a", "@/a"),
             ("@/a/.", "@/a"),
@@ -174,11 +178,11 @@ class TestNormalizeProjectPathId:
             " @/file",
             "@/..",
             "@//",
-            "@//file",
-            "@/a//b",
             "@/a/",
+            "@/a//",
             "@/a/../",
             "@/../a",
+            "@//../a",
             "@/a/../../a",
         ],
     )

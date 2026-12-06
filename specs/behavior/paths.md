@@ -57,7 +57,9 @@ The backslash in `@/a\b/file` remains part of the first component.
 Normalization MUST accept a textual identifier and either produce its canonical form or report an invalid-path failure.
 Invalid input MUST NOT be treated as a successful operation with no identifier.
 
-Normalization MUST require the `@/` prefix, accept the root identifier, and reject empty segments after the prefix, including repeated and trailing separators.
+Normalization MUST require the `@/` prefix and accept the root identifier.
+It MUST collapse redundant separators before path components, including extra separators immediately after the prefix.
+It MUST reject trailing separators except for the root identifier itself.
 It MUST remove `.` segments and use each `..` segment to remove the preceding remaining segment.
 It MUST reject traversal above the root at any point, even if later segments would return below it.
 It MUST normalize identifiers denoting only the root to `@/`.
@@ -66,7 +68,8 @@ Backslashes and application syntax characters MUST be treated as ordinary segmen
 
 **Example:** `@/a/./b/../c` normalizes to `@/a/c`, while `@/a/../../c` is invalid because it traverses above the root.
 Inputs `@/`, `@/.`, and `@/a/..` normalize to `@/`.
-Inputs `@/a//b` and `@/a/` are invalid because they contain empty segments; normalization does not collapse repeated separators or strip trailing ones.
+Inputs `@/a//b` and `@//a/b` normalize to `@/a/b`.
+Inputs `@/a/` and `@//` are invalid because they have trailing separators.
 
 Normalization MUST NOT access the filesystem or depend on the current working directory.
 It MUST NOT expand home markers, require an existing target, or resolve symlinks.
