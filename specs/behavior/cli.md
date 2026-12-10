@@ -27,6 +27,8 @@ Cell labels MUST derive from that name under `specs/behavior/protocol.md` rather
 It MUST remain separate from invocation/workspace settings.
 Unset access MUST raise an internal exception.
 An optional static default filename MUST be required for project setup, not parsing/rendering.
+When supplied, the default filename MUST be a string representing one nonempty filesystem component other than `.` or `..`.
+Static settings MUST strip surrounding whitespace before validating the filename.
 Identical initialization MUST succeed unchanged; conflicting names or filenames MUST raise internal errors without replacing settings.
 
 **Example:** Initializing the name `demo` supplies `demo` for storage and the derived `DEMO` label for invalid-protocol output before the root callback runs.

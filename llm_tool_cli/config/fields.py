@@ -4,7 +4,9 @@ from typing import Annotated
 
 import pydantic
 
-from llm_tool_cli.paths import RelativeProjectPath
+from llm_tool_cli.paths import RelativeProjectPath, validate_relative_project_path
+
+__all__ = ["ConfigVersion", "SessionDir", "validate_relative_project_path"]
 
 
 def _validate_config_version(value: object, handler: pydantic.ValidatorFunctionWrapHandler) -> object:
@@ -25,15 +27,4 @@ def _validate_config_version(value: object, handler: pydantic.ValidatorFunctionW
 type ConfigVersion[Version: int] = Annotated[Version, pydantic.WrapValidator(_validate_config_version)]
 
 
-def validate_relative_project_path(path: RelativeProjectPath) -> RelativeProjectPath:
-    """Pydantic validator for project-relative paths without parent references."""
-    if path.is_absolute():
-        raise ValueError("Project paths must be relative to the project root.")
-
-    if any(part == ".." for part in path.parts):
-        raise ValueError("Project paths must not contain parent-directory references.")
-
-    return path
-
-
-type SessionDir = Annotated[RelativeProjectPath, pydantic.AfterValidator(validate_relative_project_path)]
+type SessionDir = RelativeProjectPath

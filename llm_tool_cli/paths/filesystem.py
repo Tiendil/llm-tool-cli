@@ -2,7 +2,9 @@
 
 import stat
 from pathlib import Path
-from typing import NewType
+from typing import Annotated, NewType
+
+import pydantic
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths.errors import InvalidProjectPath, PathResolutionFailed
@@ -12,8 +14,22 @@ PathInput = NewType("PathInput", Path)
 CacheRootPath = NewType("CacheRootPath", Path)
 ProjectConfigPath = NewType("ProjectConfigPath", Path)
 ProjectRootPath = NewType("ProjectRootPath", Path)
-RelativeProjectPath = NewType("RelativeProjectPath", Path)
 ResolvedProjectPath = NewType("ResolvedProjectPath", Path)
+_RelativeProjectPath = NewType("_RelativeProjectPath", Path)
+
+
+def validate_relative_project_path(path: Path) -> "RelativeProjectPath":
+    """Return a project-relative path or raise ValueError for absolute paths or parent references."""
+    if path.is_absolute():
+        raise ValueError("Project paths must be relative to the project root.")
+
+    if any(part == ".." for part in path.parts):
+        raise ValueError("Project paths must not contain parent-directory references.")
+
+    return RelativeProjectPath(path)
+
+
+RelativeProjectPath = Annotated[_RelativeProjectPath, pydantic.AfterValidator(validate_relative_project_path)]
 
 
 @unwrap_to_error

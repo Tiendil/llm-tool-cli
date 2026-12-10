@@ -1,10 +1,13 @@
 from pathlib import Path
 
+import pydantic
 import pytest
 from pytest_mock import MockerFixture
 
+from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.paths import (
     ProjectRootPath,
+    RelativeProjectPath,
     normalize_path,
     project_path_id_from_filesystem,
     project_path_id_from_resolved,
@@ -12,9 +15,84 @@ from llm_tool_cli.paths import (
     resolve_project_path,
     resolve_project_root,
     resolve_root_anchored_path,
+    validate_relative_project_path,
 )
 from llm_tool_cli.paths.errors import InvalidProjectPath, PathResolutionFailed
 from llm_tool_cli.paths.filesystem import _project_path_input, _validate_no_symlinks
+
+
+class RelativePathModel(BaseEntity):
+    path: RelativeProjectPath
+
+
+class TestValidateRelativeProjectPath:
+    @pytest.mark.parametrize("value", [".", "workflows", ".session/example", "~/literal"])
+    def test_accepts_relative_paths_without_resolution(self, value: str) -> None:
+        path = Path(value)
+        validated: RelativeProjectPath = validate_relative_project_path(path)
+
+        assert validated == path
+
+    @pytest.mark.parametrize("value", ["/outside", "..", "../outside", "nested/../outside"])
+    def test_rejects_absolute_paths_and_parent_references(self, value: str) -> None:
+        with pytest.raises(ValueError):
+            validate_relative_project_path(Path(value))
+
+
+class TestRelativeProjectPath:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (".", Path(".")),
+            ("./nested/./state", Path("nested/state")),
+            ("~/literal", Path("~/literal")),
+            (Path("relative"), Path("relative")),
+            (" directory / state ", Path(" directory / state ")),
+        ],
+    )
+    def test_type_adapter_accepts_relative_paths(self, value: str | Path, expected: Path) -> None:
+        assert pydantic.TypeAdapter(RelativeProjectPath).validate_python(value) == expected
+
+    @pytest.mark.parametrize("value", ["/outside", Path("/outside"), "nested/../outside", Path("..")])
+    def test_type_adapter_rejects_absolute_paths_and_parent_references(self, value: str | Path) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            pydantic.TypeAdapter(RelativeProjectPath).validate_python(value)
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [(" directory / state ", "directory / state"), (" directory/ .. /state ", "directory/ .. /state")],
+    )
+    def test_model_trims_outer_whitespace_and_preserves_interior_text(self, value: str, expected: str) -> None:
+        model = RelativePathModel.model_validate({"path": value})
+
+        assert model.path == Path(expected)
+        assert model.model_dump(mode="json") == {"path": expected}
+        assert RelativePathModel.from_json(model.to_json()) == model
+
+    def test_strict_python_validation_accepts_path_object(self) -> None:
+        path = Path(" directory / state ")
+
+        assert pydantic.TypeAdapter(RelativeProjectPath).validate_python(path, strict=True) == path
+
+    def test_strict_python_validation_rejects_string(self) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            pydantic.TypeAdapter(RelativeProjectPath).validate_python("state", strict=True)
+
+    def test_strict_json_validation_round_trips_path(self) -> None:
+        adapter: pydantic.TypeAdapter[RelativeProjectPath] = pydantic.TypeAdapter(RelativeProjectPath)
+        path = RelativeProjectPath(Path("directory /state"))
+
+        assert adapter.validate_json(adapter.dump_json(path), strict=True) == path
+
+    @pytest.mark.parametrize("value", ["../state", " ../state", "nested/.. ", " /state"])
+    def test_model_rejects_parent_or_absolute_path_after_trimming(self, value: str) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            RelativePathModel.model_validate({"path": value})
+
+    def test_direct_typed_construction_remains_unchecked(self) -> None:
+        path = Path("../outside")
+
+        assert RelativeProjectPath(path) == path
 
 
 class TestProjectPathInput:

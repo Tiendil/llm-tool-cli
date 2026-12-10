@@ -1,6 +1,7 @@
 """Application settings bound before command-line parsing in the active context."""
 
-from typing import NewType
+from pathlib import PurePath
+from typing import Annotated, NewType
 
 import pydantic
 
@@ -8,13 +9,24 @@ from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import BaseEntity, ToolName
 from llm_tool_cli.core.errors import ContextValueAlreadySet
 
-ConfigFilename = NewType("ConfigFilename", str)
+_ConfigFilename = NewType("_ConfigFilename", str)
+
+
+def _validate_config_filename(value: str) -> "ConfigFilename":
+    if value in ("", ".", "..") or PurePath(value).name != value:
+        raise ValueError("A configuration filename must be a nonempty filename, not a path.")
+    return ConfigFilename(value)
+
+
+ConfigFilename = Annotated[
+    _ConfigFilename,
+    pydantic.StringConstraints(strict=True),
+    pydantic.AfterValidator(_validate_config_filename),
+]
 
 
 class StaticConfig(BaseEntity):
     """Application identity available before command-line parsing."""
-
-    model_config = pydantic.ConfigDict(str_strip_whitespace=False)
 
     tool_name: ToolName
     config_filename: ConfigFilename | None = None

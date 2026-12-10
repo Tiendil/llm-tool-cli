@@ -1,11 +1,26 @@
 """Lexical operations on project-path identifiers."""
 
-from typing import NewType
+from typing import Annotated, NewType
+
+import pydantic
 
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.paths.errors import InvalidProjectPath
 
-ProjectPathId = NewType("ProjectPathId", str)
+_ProjectPathId = NewType("_ProjectPathId", str)
+
+
+def _validate_project_path_id(value: str) -> "ProjectPathId":
+    if not is_project_path_id(value):
+        raise ValueError("A project path identifier must be canonical.")
+    return ProjectPathId(value)
+
+
+ProjectPathId = Annotated[
+    _ProjectPathId,
+    pydantic.StringConstraints(strict=True),
+    pydantic.AfterValidator(_validate_project_path_id),
+]
 
 _PROJECT_ROOT_PREFIX = "@/"
 

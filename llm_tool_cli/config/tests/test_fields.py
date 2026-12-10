@@ -60,16 +60,26 @@ class TestValidateConfigVersion:
 
 
 class TestValidateRelativeProjectPath:
-    @pytest.mark.parametrize("value", [".", "workflows", ".session/example", "~/literal"])
-    def test_accepts_relative_paths_without_resolution(self, value: str) -> None:
-        path = RelativeProjectPath(Path(value))
+    def test_existing_config_hook_accepts_relative_path(self) -> None:
+        path = RelativeProjectPath(Path("state"))
 
         assert validate_relative_project_path(path) == path
 
-    @pytest.mark.parametrize("value", ["/outside", "..", "../outside", "nested/../outside"])
-    def test_rejects_absolute_paths_and_parent_references(self, value: str) -> None:
+    def test_existing_config_hook_rejects_parent_reference(self) -> None:
         with pytest.raises(ValueError):
-            validate_relative_project_path(RelativeProjectPath(Path(value)))
+            validate_relative_project_path(RelativeProjectPath(Path("../state")))
+
+
+class TestSessionDir:
+    def test_reuses_relative_path_validation_and_preserves_literal_text(self) -> None:
+        value = " directory / state "
+
+        assert pydantic.TypeAdapter(SessionDir).validate_python(value) == Path(value)
+
+    @pytest.mark.parametrize("value", ["/outside", "nested/../outside"])
+    def test_rejects_absolute_paths_and_parent_references(self, value: str) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            pydantic.TypeAdapter(SessionDir).validate_python(value)
 
 
 class TestConfigurationFields:

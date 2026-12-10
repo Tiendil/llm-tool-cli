@@ -232,8 +232,8 @@ Callers MUST own project selection, acquisition policy, and operation lifetimes;
 ### Configuration files
 
 `config` MUST own reusable selection/loading/creation under `specs/behavior/config.md` and publicly expose file operations.
-`config.fields` MUST provide independently reusable version and session-directory validation without a common application base.
-Other relative-path fields MUST be able to reuse the same lexical validation.
+`config.fields` MUST provide independently reusable version and session-directory fields without a common application base.
+Session-directory fields MUST reuse validation provided by the shared relative project-path type.
 
 Applications MUST own:
 

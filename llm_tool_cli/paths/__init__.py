@@ -20,6 +20,7 @@ from llm_tool_cli.paths.filesystem import (
     resolve_project_path,
     resolve_project_root,
     resolve_root_anchored_path,
+    validate_relative_project_path,
 )
 from llm_tool_cli.paths.globs import FileGlobPattern, glob_capture_names, match_glob
 from llm_tool_cli.paths.normalization import (
@@ -56,4 +57,5 @@ __all__ = [
     "resolve_project_path",
     "resolve_project_root",
     "resolve_root_anchored_path",
+    "validate_relative_project_path",
 ]

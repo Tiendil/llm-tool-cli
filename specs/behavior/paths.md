@@ -29,6 +29,7 @@ A canonical-identifier check MUST return true exactly when the input is a string
 It MUST return false for non-string inputs and for malformed or noncanonical strings, without reporting a failure diagnostic.
 The check MUST NOT access the filesystem or depend on the current working directory.
 It MUST NOT impose application-specific existence or filename-extension requirements.
+Schema validation of a canonical identifier MUST apply the canonical-identifier check after ordinary schema string normalization, rather than normalizing the identifier's path components.
 
 **Example:** `@/a/b` passes the check, while `@/a/../b` fails even though normalization can produce the valid identifier `@/b`.
 
@@ -40,6 +41,12 @@ Accepting a standalone segment MUST NOT access the filesystem, expand home marke
 Accepted segments MUST serialize as their string values.
 
 Standalone segment validation MUST NOT alter canonical identifier normalization or component extraction, which preserve literal segment text under their own contracts.
+
+## Relative project paths
+
+Schema validation of relative project paths MUST accept relative filesystem paths and reject absolute paths or any `..` component.
+Validation MUST remain lexical, without resolution, home expansion, filesystem inspection, or creation.
+Accepted values MUST retain the filesystem path representation and serialize as path strings.
 
 ## Identifier components
 

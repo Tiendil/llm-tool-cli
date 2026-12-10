@@ -1,8 +1,11 @@
 from pathlib import Path
 
+import pydantic
 import pytest
 
+from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.paths import (
+    ProjectPathId,
     contains_path,
     is_project_path_id,
     join_path,
@@ -10,6 +13,37 @@ from llm_tool_cli.paths import (
     project_path_parts,
 )
 from llm_tool_cli.paths.errors import InvalidProjectPath
+
+
+class IdentifierModel(BaseEntity):
+    identifier: ProjectPathId
+
+
+class TestProjectPathId:
+    @pytest.mark.parametrize("value", ["@/", "@/future/file", "@/ directory / file "])
+    def test_type_adapter_accepts_canonical_identifiers(self, value: str) -> None:
+        assert pydantic.TypeAdapter(ProjectPathId).validate_python(value) == value
+
+    @pytest.mark.parametrize(
+        "value", ["", "file", " @/file", "@//file", "@/a/../file", "@/file/", b"@/file", Path("@/file")]
+    )
+    def test_type_adapter_rejects_noncanonical_or_nonstring_values(self, value: object) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            pydantic.TypeAdapter(ProjectPathId).validate_python(value)
+
+    def test_model_trims_outer_whitespace_and_preserves_interior_text(self) -> None:
+        model = IdentifierModel.model_validate({"identifier": " @/ directory / file "})
+
+        assert model.model_dump(mode="json") == {"identifier": "@/ directory / file"}
+        assert IdentifierModel.from_json(model.to_json()) == model
+
+    @pytest.mark.parametrize("value", [" @/a/../file ", "@/a/.. "])
+    def test_model_rejects_noncanonical_identifier_after_trimming(self, value: str) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            IdentifierModel.model_validate({"identifier": value})
+
+    def test_direct_typed_construction_remains_unchecked(self) -> None:
+        assert ProjectPathId("@/a/../file") == "@/a/../file"
 
 
 class TestJoinPath:

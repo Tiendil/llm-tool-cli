@@ -32,15 +32,7 @@ Unsupported literal-version diagnostics MUST identify received/supported values;
 
 ### Session directory
 
-Session directories MUST accept relative paths and reject absolute paths or any `..` component.
-Validation MUST remain lexical, without:
-
-- resolution.
-- home expansion.
-- filesystem inspection.
-- creation.
-
-Values MUST retain shared relative-path representation and JSON path-string serialization.
+Session directories MUST use the relative project-path validation and representation defined under Relative project paths in `specs/behavior/paths.md`.
 Applications MUST own defaults/storage.
 
 ## Path resolution

@@ -70,9 +70,15 @@ They MAY also appear in local helpers after validation or when semantic typing w
 
 Semantic types MUST belong to their concept's owner.
 
+### Semantic types with schema constraints
+
+Semantic types based on `NewType` SHOULD include shared Pydantic validation metadata in their public annotations for local invariants that must hold in models using those types.
+Reusing the annotations keeps model validation consistent without introducing custom runtime classes.
+Direct construction of a `NewType` MUST be treated as an assertion that the caller has already established its invariants, not as validation.
+
 ### Validated strings
 
-Validated string types MUST apply the same normalization and validation during direct construction and Pydantic model validation.
+String types with validating constructors MUST apply the same normalization and validation during direct construction and Pydantic model validation.
 Model validation MUST preserve the semantic type, and serialization MUST produce its string value.
 
 ## Static typing suppressions
