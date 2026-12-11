@@ -22,6 +22,10 @@ class EnvironmentErrorCell(UniformCell):
     def _render(self, cell_type: type[OutputCell]) -> OutputCell:
         record = self.error.as_record()
         content = str(record.pop("message"))
+        record.pop("scope", None)
+        if self.error.scope:
+            scope_line = f"Scope: {' > '.join(self.error.scope)}"
+            content = "\n".join(part for part in (content, scope_line) if part)
         fixes = [fix.format(error=self.error).strip() for fix in self.error.ways_to_fix]
         if len(fixes) == 1:
             content = f"{content}\nWay to fix: {fixes[0]}"

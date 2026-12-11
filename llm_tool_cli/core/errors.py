@@ -1,9 +1,31 @@
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from typing import ClassVar, Self
 
 import pydantic
 
 from llm_tool_cli.core.entities import BaseEntity, ExitCode
+
+_internal_error_scope_stack: ContextVar[tuple[str, ...]] = ContextVar("internal_error_scope", default=())
+_environment_error_scope_stack: ContextVar[tuple[str, ...]] = ContextVar("environment_error_scope", default=())
+
+
+@contextmanager
+def error_scope(label: str, *, internal: bool = False, environment: bool = False) -> Iterator[None]:
+    """Add diagnostic context for selected error categories in a block or synchronous function."""
+    if not (internal or environment):
+        raise ErrorScopeTargetRequired()
+    label = label.strip()
+    with ExitStack() as scopes:
+        for enabled, variable in (
+            (internal, _internal_error_scope_stack),
+            (environment, _environment_error_scope_stack),
+        ):
+            if enabled and label:
+                token = variable.set((*variable.get(), label))
+                scopes.callback(variable.reset, token)
+        yield
 
 
 class InternalError(Exception):
@@ -25,6 +47,9 @@ class InternalError(Exception):
         if message is None and self.message_template is not None:
             message = self.message_template.format(**self.details)
         super().__init__(type(self).__name__ if message is None else message)
+        scope = _internal_error_scope_stack.get()
+        if scope:
+            self.add_note(f"Scope: {' > '.join(scope)}")
 
     @property
     def message(self) -> str:
@@ -39,6 +64,10 @@ class ContextValueAlreadySet(InternalError):
     message_template = "Context value {name!r} is already set."
 
 
+class ErrorScopeTargetRequired(InternalError):
+    message_template = "An error scope must target internal errors, environment errors, or both."
+
+
 class EnvironmentError(BaseEntity):
     """An expected operational failure returned as data.
 
@@ -50,6 +79,9 @@ class EnvironmentError(BaseEntity):
     code: str
     message: str
     ways_to_fix: list[str] = pydantic.Field(default_factory=list)
+    scope: tuple[str, ...] = pydantic.Field(
+        default_factory=_environment_error_scope_stack.get, exclude_if=lambda scope: not scope
+    )
     _cause: Exception | None = pydantic.PrivateAttr(default=None)
 
     @property

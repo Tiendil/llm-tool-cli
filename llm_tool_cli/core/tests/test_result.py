@@ -1,6 +1,6 @@
 import pytest
 
-from llm_tool_cli.core.errors import EnvironmentError, EnvironmentErrors, InternalError
+from llm_tool_cli.core.errors import EnvironmentError, EnvironmentErrors, InternalError, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, UnwrapErrError, UnwrapError, unwrap_to_error
 
 
@@ -205,6 +205,22 @@ class TestUnwrapToError:
 
         assert composed().unwrap_err() == [ExpectedFailure(), OtherFailure()]
         assert calls == ["before"]
+
+    def test_preserves_captured_scopes_when_propagating_errors(self) -> None:
+        with error_scope("source", environment=True):
+            errors: EnvironmentErrors = [ExpectedFailure()]
+            with error_scope("nested", environment=True):
+                errors.append(OtherFailure())
+
+        @unwrap_to_error
+        def composed() -> Result[str]:
+            with error_scope("propagation", environment=True):
+                return Err(errors).unwrap()
+
+        propagated = composed().unwrap_err()
+
+        assert propagated == errors
+        assert [error.scope for error in propagated] == [("source",), ("source", "nested")]
 
     def test_does_not_hide_unwrap_err_misuse(self) -> None:
         @unwrap_to_error

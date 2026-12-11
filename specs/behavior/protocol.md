@@ -115,6 +115,8 @@ These priorities preserve the flattened record contract.
 Error logic cells MUST preserve the supplied diagnostic data for rendering, including typed context and guidance.
 Projection MUST produce one ordinary Markdown `error` cell per protocol with identical payloads.
 Formatted message MUST become content without a prefix or duplicate `message` metadata.
+A nonempty scope MUST appear after the formatted message as a `Scope: ` line of literal labels joined by ` > ` in entry order, without duplicate metadata.
+It MUST NOT have a preceding newline when the formatted message is empty.
 Guidance MUST be formatted/trimmed:
 
 - one fix: new line prefixed `Way to fix: `.
@@ -137,6 +139,7 @@ Remaining native diagnostic fields MUST become converted metadata, including:
 Errors MUST remain unchanged; private causes/templates MUST be excluded.
 Presentation and serialization MUST follow the selected protocol's cell formatting, including the specialized human diagnostic presentation.
 Error-cell rendering MUST NOT select streams or terminate the process.
+Journal conversion MUST preserve a nonempty scope as an ordered list in the record's attributes, not its message.
 
 ## JSON Lines serialization
 

@@ -80,6 +80,11 @@ The rendered diagnostic includes these suggestions, so an agent can select and a
 
 Operations return these values through `Result[T]`: `Ok(value)` for success or `Err(errors)` for a list of environment errors.
 
+`llm_tool_cli.core.errors.error_scope` adds diagnostic context without passing it through function arguments.
+Use it as a context manager, for example `with error_scope("validate configuration", environment=True):`, or as a decorator for synchronous functions.
+Select one or both of `environment=True` and `internal=True`.
+Errors capture their respective nested scopes at construction; environment errors show them in diagnostics, and internal errors in traceback notes.
+
 At the CLI boundary, `command_context` handles unsuccessful `.unwrap()` calls by reporting those environment errors as diagnostic logical cells in the selected protocol.
 It discards pending ordinary results, delivers collected warnings after the diagnostics, and exits with the highest status declared by the errors.
 

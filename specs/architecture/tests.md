@@ -227,8 +227,8 @@ Specialized boundary tools MAY be used without networks.
 ## Assertions
 
 Shared automation extraction MUST validate UUID4 ids, remove only `id` from record copies, and preserve all other fields/order without mutating input; empty input MUST yield an empty list.
-Shared error assertions MUST reuse it, checking count/order/native diagnostics with `message` moved to `content`.
-This covers errors without guidance whose context retains native JSON representation.
+Shared error assertions MUST reuse it, checking count and order against diagnostics projected under the Environment-error cells contract in `specs/behavior/protocol.md`.
+This covers errors without guidance whose remaining context retains native JSON representation.
 Consumers SHOULD reuse helpers while owning parsing/filtering/policies.
 Shared projection tests MUST retain independent expected payloads.
 

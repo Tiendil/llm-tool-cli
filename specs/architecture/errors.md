@@ -88,6 +88,21 @@ Technical propagation exceptions MUST belong to the internal-exception hierarchy
 That exception MUST be caught at the nearest controlled boundary and converted back into an error result.
 Technical propagation exceptions MUST NOT escape a public result-returning operation during expected failure handling.
 
+## Error scopes
+
+The core MUST provide `error_scope(label, *, internal=False, environment=False)` as a context manager and as a decorator for synchronous functions.
+Internal and environment errors MUST use independent execution-context-local stacks of strings in entry order, initially empty.
+A scope with neither category selected MUST raise an internal error on entry without changing either stack.
+A valid scope MUST append the trimmed label to each selected stack if nonempty and restore previous values on exit, including exceptional exit.
+
+Environment errors MUST capture the active environment-error stack in `scope` at construction unless a scope is explicitly supplied.
+Copies and propagation MUST preserve the captured scope.
+Model JSON and native diagnostic records MUST serialize nonempty scopes as ordered string lists and omit empty scopes.
+Scope rendering MUST belong to the protocol layer under the Environment-error cells contract in `specs/behavior/protocol.md`, independently of message templates and formatting.
+
+At construction, internal errors MUST add a standard exception note only for a nonempty internal-error stack, prefixed with `Scope: ` and containing literal labels joined by ` > `.
+The note MUST NOT change the exception message, arguments, details, or propagation behavior.
+
 ## Error data
 
 ### Internal exceptions
