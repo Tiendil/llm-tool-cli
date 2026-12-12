@@ -4,14 +4,12 @@ from typing import Annotated, Literal
 import pydantic
 import pytest
 
-from llm_tool_cli.config import errors, load_config
+from llm_tool_cli.config import BaseConfig, errors, load_config
 from llm_tool_cli.config.fields import ConfigVersion, SessionDir, validate_relative_project_path
-from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.paths import RelativeProjectPath
 
 
-class ExampleConfig(BaseEntity):
-    version: ConfigVersion[Literal[1]] = 1
+class ExampleConfig(BaseConfig[Literal[1]]):
     session_dir: SessionDir = RelativeProjectPath(Path(".session/example"))
 
 
@@ -83,25 +81,19 @@ class TestSessionDir:
 
 
 class TestConfigurationFields:
-    @pytest.mark.parametrize("text", ["", "version = 2\n"])
-    def test_load_config__tool_can_select_another_version_and_default(self, tmp_path: Path, text: str) -> None:
-        class VersionTwoConfig(BaseEntity):
-            version: ConfigVersion[Literal[2]] = 2
-
+    def test_load_config__tool_can_select_another_version(self, tmp_path: Path) -> None:
+        schema = BaseConfig[Literal[2]]
         path = tmp_path / "config.toml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text("version = 2\n", encoding="utf-8")
 
-        config = load_config(path, VersionTwoConfig).unwrap()
+        config = load_config(path, schema).unwrap()
 
         assert config.version == 2
-        assert VersionTwoConfig.from_json(config.to_json()) == config
+        assert schema.from_json(config.to_json()) == config
 
-    @pytest.mark.parametrize("version_line", ["", "version = 1\n"])
-    def test_load_config__relative_directory_round_trip_without_creating_storage(
-        self, tmp_path: Path, version_line: str
-    ) -> None:
+    def test_load_config__relative_directory_round_trip_without_creating_storage(self, tmp_path: Path) -> None:
         path = tmp_path / "config.toml"
-        path.write_text(version_line + 'session_dir = "./custom/./state"\n', encoding="utf-8")
+        path.write_text('version = 1\nsession_dir = "./custom/./state"\n', encoding="utf-8")
 
         config = load_config(path, ExampleConfig).unwrap()
 
@@ -109,20 +101,10 @@ class TestConfigurationFields:
         assert ExampleConfig.from_json(config.to_json()) == config
         assert not (tmp_path / "custom").exists()
 
-    @pytest.mark.parametrize(
-        ("text", "field"),
-        [
-            ("version = 2", "version"),
-            ('version = "1"', "version"),
-            ("version = true", "version"),
-            ("version = 1.0", "version"),
-            ('session_dir = "/outside"', "session_dir"),
-            ('session_dir = "nested/../outside"', "session_dir"),
-        ],
-    )
-    def test_load_config__invalid_fields_use_shared_diagnostic(self, tmp_path: Path, text: str, field: str) -> None:
+    @pytest.mark.parametrize("session_dir", ["/outside", "nested/../outside"])
+    def test_load_config__invalid_session_dir_uses_shared_diagnostic(self, tmp_path: Path, session_dir: str) -> None:
         path = tmp_path / "config.toml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(f'version = 1\nsession_dir = "{session_dir}"\n', encoding="utf-8")
 
         failure = load_config(path, ExampleConfig).unwrap_err()[0]
 
@@ -130,5 +112,29 @@ class TestConfigurationFields:
         assert failure.path == path
         assert isinstance(failure.cause, pydantic.ValidationError)
         detail = failure.cause.errors()[0]
-        assert detail["loc"] == (field,)
+        assert detail["loc"] == ("session_dir",)
+        assert detail["msg"] in failure.reason
+
+    @pytest.mark.parametrize(
+        ("version", "message"),
+        [
+            ("2", "Unsupported configuration version 2; supported version: 1."),
+            ('"1"', "Configuration version must be an integer"),
+            ("true", "Configuration version must be an integer"),
+            ("1.0", "Configuration version must be an integer"),
+        ],
+    )
+    def test_load_config__reports_version_error_before_invalid_session_dir(
+        self, tmp_path: Path, version: str, message: str
+    ) -> None:
+        path = tmp_path / "config.toml"
+        path.write_text(f'version = {version}\nsession_dir = "/outside"\n', encoding="utf-8")
+
+        (failure,) = load_config(path, ExampleConfig).unwrap_err()
+
+        assert isinstance(failure, errors.ValidationFailed)
+        assert failure.path == path
+        assert isinstance(failure.cause, pydantic.ValidationError)
+        (detail,) = failure.cause.errors()
+        assert message in detail["msg"]
         assert detail["msg"] in failure.reason

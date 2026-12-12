@@ -121,11 +121,11 @@ See the [context architecture](specs/architecture/modules_layout.md#core-and-con
 
 ## Reusable configuration elements
 
-Tools compose their own configuration schemas from shared fields and configuration blocks alongside application-specific settings.
-Each shared element is independently reusable:
+Define your application's configuration schema by subclassing `BaseConfig` with the supported versions as its type parameter.
+The base checks the required `version` first using the reusable `ConfigVersion` field, which reports non-integer and unsupported versions.
 
-- **Configuration version — `ConfigVersion`.** Validates integer versions and provides clear diagnostics for invalid or unsupported values.
-  Each tool chooses its supported versions and defaults.
+Combine application-specific settings with independently reusable fields and configuration blocks.
+
 - **Session directory — `SessionDir`.** Validates a project-relative path, rejecting absolute paths and parent-directory references.
   The tool owns its default location and session storage.
 - **Journal configuration — `JournalConfig`.** Configures an optional command for forwarding journal records externally.
@@ -139,20 +139,19 @@ from typing import Literal
 
 import pydantic
 
-from llm_tool_cli.config.fields import ConfigVersion, SessionDir
-from llm_tool_cli.core.entities import BaseEntity
+from llm_tool_cli.config import BaseConfig
+from llm_tool_cli.config.fields import SessionDir
 from llm_tool_cli.output.journal import JournalConfig
 from llm_tool_cli.paths import RelativeProjectPath
 
 
-class Config(BaseEntity):
-    version: ConfigVersion[Literal[1]] = 1
+class Config(BaseConfig[Literal[1]]):
     session_dir: SessionDir = RelativeProjectPath(Path(".session"))
     journal: JournalConfig = pydantic.Field(default_factory=JournalConfig)
     greeting: str = "Hello"
 ```
 
-The version constraint and defaults above belong to this example tool.
+This schema requires `version = 1` in the TOML configuration file.
 See the [configuration contract](specs/behavior/config.md) for shared loading and validation behavior.
 
 ## Quick start

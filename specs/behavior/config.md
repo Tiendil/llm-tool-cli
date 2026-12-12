@@ -21,7 +21,8 @@ Selection/loading MUST be deterministic for the same inputs, cwd, and filesystem
 
 ## Shared root fields
 
-Applications MUST be able to reuse version/session-directory fields independently, owning their constraints and defaults.
+Applications MUST be able to reuse version and session-directory fields independently.
+Applications MUST own the version constraint and the session-directory default.
 The library MUST NOT prescribe versions/defaults.
 Shared field failures during file loading MUST use existing schema-validation diagnostics.
 
@@ -29,6 +30,9 @@ Shared field failures during file loading MUST use existing schema-validation di
 
 Version validation MUST inspect original inputs, reject non-integers without coercion (including booleans, floats, and strings), and identify received values in integer-required diagnostics.
 Unsupported literal-version diagnostics MUST identify received/supported values; other schema failures MUST retain details.
+
+The shared configuration base MUST require an explicit root `version` and enforce the application's version constraint.
+The base MUST reject a missing or invalid version before validating the remaining fields.
 
 ### Session directory
 

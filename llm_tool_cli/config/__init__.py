@@ -1,10 +1,11 @@
-"""Configuration file mechanics and reusable schema fields.
+"""Configuration schemas, reusable fields, and file operations.
 
-The exported operations, ``config.fields``, and ``config.errors`` are public interfaces.
+The exported names, ``config.fields``, and ``config.errors`` are public interfaces.
 Applications declare their default filename in static settings and own template
 resources, schemas, workspace construction, and presentation of failures.
 """
 
+from llm_tool_cli.config.entities import BaseConfig
 from llm_tool_cli.config.files import (
     create_config,
     create_config_from_template,
@@ -19,6 +20,7 @@ from llm_tool_cli.config.files import (
 from llm_tool_cli.config.project import initialize_project, load_project
 
 __all__ = [
+    "BaseConfig",
     "create_config",
     "create_config_from_template",
     "find_config",
