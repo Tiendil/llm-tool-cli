@@ -106,7 +106,8 @@ Ids MUST use compact form.
 
 Automation MUST use shared JSON Lines with top-level metadata, `id`, and `content`.
 Id MUST default to compact form but metadata `id` MUST override it.
-Actual content MUST override metadata `content`, stripping nonempty text and converting absent/empty text to null.
+Structured record fields MAY add top-level JSON values and MUST take precedence over the generated `id` and same-named metadata.
+Actual content MUST override any supplied `content` field, stripping nonempty text and converting absent/empty text to null.
 Kind, media type, and label MUST NOT be added automatically.
 These priorities preserve the flattened record contract.
 
@@ -151,6 +152,7 @@ Serialization MUST:
 - escape newlines.
 - use compact separators.
 - support nested values/empty records.
+- reject non-finite numbers.
 
 Unsupported values MUST propagate encoder exceptions.
 

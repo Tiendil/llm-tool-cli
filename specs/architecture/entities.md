@@ -38,6 +38,7 @@ Value entities SHOULD be immutable when practical; deduplicatable entities SHOUL
 For consistent normalization and validation, defaults SHOULD:
 
 - strip surrounding string whitespace.
+- require finite values in numeric fields.
 - validate defaults.
 - reject unknown fields.
 - prefer immutable values.

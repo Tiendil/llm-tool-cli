@@ -19,6 +19,14 @@ class TestBaseEntity:
 
         assert entity.name == "value"
 
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_model_config__rejects_non_finite_numbers(self, value: float) -> None:
+        class Measurement(BaseEntity):
+            value: float
+
+        with pytest.raises(pydantic.ValidationError):
+            Measurement(value=value)
+
     def test_model_config__forbids_extra_fields(self) -> None:
         with pytest.raises(pydantic.ValidationError):
             _SampleEntity.model_validate({"name": "value", "nested": {"values": []}, "extra": True})

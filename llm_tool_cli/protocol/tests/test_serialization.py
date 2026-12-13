@@ -31,3 +31,8 @@ class TestToJsonl:
     def test_unsupported_value(self) -> None:
         with pytest.raises(TypeError):
             to_jsonl({"value": object()})
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_rejects_non_finite_numbers_in_nested_record(self, value: float) -> None:
+        with pytest.raises(ValueError, match="JSON compliant"):
+            to_jsonl({"entries": [{"value": value}]})

@@ -18,6 +18,7 @@ class BaseEntity(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(
         str_strip_whitespace=True,
+        allow_inf_nan=False,
         validate_default=True,
         extra="forbid",
         frozen=True,

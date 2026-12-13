@@ -1,11 +1,13 @@
 import json
 
+import pydantic
 import pytest
 
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.protocol.output_cells.automation import AutomationOutputCell
 from llm_tool_cli.protocol.output_cells.base import RenderContext
 from llm_tool_cli.protocol.output_cells.tests.make import cell
+from llm_tool_cli.protocol.tests.helpers import cell_payloads
 
 
 class TestAutomationOutputCell:
@@ -57,3 +59,65 @@ class TestAutomationOutputCell:
         }
         assert "日本語".encode() in formatted
         assert len(formatted.splitlines()) == 1
+
+    def test_render__serializes_nested_record_as_json(self) -> None:
+        source = AutomationOutputCell(
+            kind="item",
+            media_type=None,
+            content=None,
+            record={
+                "path": "@/dir/item.txt",
+                "entries": [{"title": "café", "values": [0.5, None, False]}, {}],
+            },
+        )
+
+        formatted = source.render(RenderContext(index=0, total=1, tool_name=ToolName("tool")))
+
+        assert cell_payloads([json.loads(formatted)]) == [
+            {
+                "path": "@/dir/item.txt",
+                "entries": [{"title": "café", "values": [0.5, None, False]}, {}],
+                "content": None,
+            }
+        ]
+        assert len(formatted.splitlines()) == 1
+
+    @pytest.mark.parametrize(("content", "expected"), [("  Actual  content.  ", "Actual  content."), (None, None)])
+    def test_render__merges_metadata_record_and_content_in_precedence_order(
+        self, content: str | None, expected: str | None
+    ) -> None:
+        source = AutomationOutputCell(
+            kind="item",
+            media_type="text/markdown",
+            content=content,
+            meta={"id": "metadata-id", "content": "metadata content", "entry": "simple", "label": "  padded  "},
+            record={"id": "record-id", "content": "record content", "entry": {"nested": True}},
+        )
+
+        formatted = source.render(RenderContext(index=0, total=1, tool_name=ToolName("tool")))
+
+        assert json.loads(formatted) == {
+            "id": "record-id",
+            "content": expected,
+            "entry": {"nested": True},
+            "label": "padded",
+        }
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            ["entry"],
+            {"entries": ("entry",)},
+            {"entries": [object()]},
+            {"entry": {1: "value"}},
+            {"reading": float("inf")},
+            {"reading": float("-inf")},
+            {"reading": float("nan")},
+        ],
+        ids=["non-object", "tuple", "unsupported-object", "non-string-key", "positive-inf", "negative-inf", "nan"],
+    )
+    def test_model_validate__rejects_invalid_record_values(self, record: object) -> None:
+        with pytest.raises(pydantic.ValidationError, match="record"):
+            AutomationOutputCell.model_validate(
+                {"kind": "item", "media_type": None, "content": None, "record": record}
+            )
