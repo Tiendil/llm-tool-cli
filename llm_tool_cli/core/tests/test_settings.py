@@ -43,10 +43,10 @@ class TestConfigFilename:
         with pytest.raises(pydantic.ValidationError):
             pydantic.TypeAdapter(ConfigFilename).validate_python(value)
 
-    def test_model_trims_outer_whitespace_and_preserves_interior_text(self) -> None:
+    def test_model_preserves_literal_filename(self) -> None:
         model = FilenameModel.model_validate({"filename": " tool config.toml "})
 
-        assert model.model_dump(mode="json") == {"filename": "tool config.toml"}
+        assert model.model_dump(mode="json") == {"filename": " tool config.toml "}
         assert FilenameModel.from_json(model.to_json()) == model
 
     def test_direct_typed_construction_remains_unchecked(self) -> None:
@@ -106,17 +106,18 @@ class TestInitialize:
 
 
 class TestStaticConfig:
-    def test_normalizes_identity_and_filename(self) -> None:
-        value = settings.StaticConfig.model_validate({"tool_name": " sample ", "config_filename": " tool.toml "})
+    @pytest.mark.parametrize("filename", [" tool.toml ", " ", " .. "])
+    def test_normalizes_identity_and_preserves_literal_filename(self, filename: str) -> None:
+        value = settings.StaticConfig.model_validate({"tool_name": " sample ", "config_filename": filename})
         assert isinstance(value.tool_name, ToolName)
-        assert value.model_dump(mode="json") == {"tool_name": "sample", "config_filename": "tool.toml"}
+        assert value.model_dump(mode="json") == {"tool_name": "sample", "config_filename": filename}
 
     @pytest.mark.parametrize("name", ["", "Tool", "two words", "café", "tool_name", "tool--name", "a/b"])
     def test_rejects_names_outside_the_slug_contract(self, name: str) -> None:
         with pytest.raises(pydantic.ValidationError):
             settings.StaticConfig.model_validate({"tool_name": name})
 
-    @pytest.mark.parametrize("filename", ["", " ", " .. ", "nested/tool.toml", " tool.toml/ "])
+    @pytest.mark.parametrize("filename", ["", ".", "..", "nested/tool.toml", " tool.toml/ "])
     def test_rejects_invalid_default_configuration_filename(self, filename: str) -> None:
         with pytest.raises(pydantic.ValidationError):
             settings.StaticConfig.model_validate({"tool_name": "tool", "config_filename": filename})

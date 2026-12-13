@@ -58,15 +58,12 @@ class TestRelativeProjectPath:
         with pytest.raises(pydantic.ValidationError):
             pydantic.TypeAdapter(RelativeProjectPath).validate_python(value)
 
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [(" directory / state ", "directory / state"), (" directory/ .. /state ", "directory/ .. /state")],
-    )
-    def test_model_trims_outer_whitespace_and_preserves_interior_text(self, value: str, expected: str) -> None:
+    @pytest.mark.parametrize("value", [" directory / state ", " directory/ .. /state ", "nested/.. ", " /state"])
+    def test_model_preserves_literal_path_segments(self, value: str) -> None:
         model = RelativePathModel.model_validate({"path": value})
 
-        assert model.path == Path(expected)
-        assert model.model_dump(mode="json") == {"path": expected}
+        assert model.path == Path(value)
+        assert model.model_dump(mode="json") == {"path": value}
         assert RelativePathModel.from_json(model.to_json()) == model
 
     def test_strict_python_validation_accepts_path_object(self) -> None:
@@ -84,8 +81,8 @@ class TestRelativeProjectPath:
 
         assert adapter.validate_json(adapter.dump_json(path), strict=True) == path
 
-    @pytest.mark.parametrize("value", ["../state", " ../state", "nested/.. ", " /state"])
-    def test_model_rejects_parent_or_absolute_path_after_trimming(self, value: str) -> None:
+    @pytest.mark.parametrize("value", ["../state", "nested/..", "/state"])
+    def test_model_rejects_parent_references_and_absolute_paths(self, value: str) -> None:
         with pytest.raises(pydantic.ValidationError):
             RelativePathModel.model_validate({"path": value})
 
@@ -762,8 +759,9 @@ class TestResolveInsideProject:
         self, tmp_path: Path, mocker: MockerFixture, cause: Exception
     ) -> None:
         mocker.patch.object(Path, "resolve", side_effect=cause)
+        path = tmp_path / " file "
 
-        errors = resolve_inside_project(tmp_path / "file", ProjectRootPath(tmp_path)).unwrap_err()
+        errors = resolve_inside_project(path, ProjectRootPath(tmp_path)).unwrap_err()
 
         assert len(errors) == 1
         failure = errors[0]
@@ -773,8 +771,8 @@ class TestResolveInsideProject:
             "type": "error",
             "code": "path_resolution_failed",
             "message": failure.format_message(),
-            "path": str(tmp_path / "file"),
-            "reason": str(cause).strip(),
+            "path": str(path),
+            "reason": str(cause),
         }
 
     def test_unexpected_exception_propagates(self, tmp_path: Path, mocker: MockerFixture) -> None:
@@ -884,7 +882,7 @@ class TestResolveRootAnchoredPath:
             "code": "path_resolution_failed",
             "message": failure.format_message(),
             "path": str(tmp_path / "file"),
-            "reason": str(cause).strip(),
+            "reason": str(cause),
         }
 
     def test_unexpected_exception_propagates(self, tmp_path: Path, mocker: MockerFixture) -> None:

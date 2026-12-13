@@ -41,7 +41,7 @@ class TestCommandJournalProcessor:
         )
         processor.process(cell.to_journal_record()).unwrap()
         assert json.loads(target.read_text()) == [
-            "first\nsecond\rthird",
+            "  first\nsecond\rthird  ",
             timestamp.isoformat(),
             "",
             "literal:{message}",
@@ -77,7 +77,7 @@ class TestCommandJournalProcessor:
         assert error.command == command
         assert error.returncode is None
 
-    @pytest.mark.parametrize("stderr", ["", "explanation"])
+    @pytest.mark.parametrize("stderr", ["", "  explanation  "])
     def test_process__nonzero_exit_preserves_context(self, stderr: str) -> None:
         command = [sys.executable, "-c", "import sys; sys.stderr.write(sys.argv[1]); sys.exit(7)", stderr]
         error = CommandJournalProcessor(command).process(JournalRecord(message="test")).unwrap_err()[0]
@@ -134,8 +134,11 @@ class TestJournalConfig:
                 "{message}",
                 "{custom_field}",
                 "{attributes}",
-                "after",
+                " {message} ",
+                " after ",
             ]
         )
-        config.processor().process(JournalRecord(message="event", attributes={"custom_field": "value"})).unwrap()
-        assert json.loads(target.read_text()) == ["", "event", "value", "", "after"]
+        record = JournalRecord(message="event", attributes={"custom_field": " value "})
+        config.processor().process(record).unwrap()
+
+        assert json.loads(target.read_text()) == ["", "event", " value ", "", " {message} ", " after "]

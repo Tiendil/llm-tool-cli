@@ -27,7 +27,7 @@ Loading MUST NOT render cells, write output, or select an output protocol.
 ## Failures
 
 Filesystem read failures and invalid UTF-8 MUST return a failed result containing one skill-read diagnostic.
-The diagnostic MUST identify the selected name in `document` and the original exception's explanation in `reason`, using shared diagnostic string normalization.
+The diagnostic MUST identify the selected name in `document` and preserve the original exception's explanation in `reason`.
 It MUST retain the original exception as a private cause, excluded from serialized diagnostic data.
 Unexpected exceptions, including invalid package imports, MUST propagate without being converted into read-failure diagnostics.
 Loading failures MUST be returned without rendering output, selecting a stream, or terminating the process.

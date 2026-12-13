@@ -59,7 +59,7 @@ class TestRegisterSkillCommand:
         assert result.exit_code == 0
         assert not result.stderr
         name = document or "usage"
-        content = (tmp_path / "fixtures" / f"{name}.md").read_text(encoding="utf-8").strip()
+        content = (tmp_path / "fixtures" / f"{name}.md").read_text(encoding="utf-8")
         if protocol == "automation":
             record = json.loads(result.stdout)
             assert record.pop("id")
@@ -68,7 +68,7 @@ class TestRegisterSkillCommand:
             assert result.stdout.startswith("document: " if protocol == "human" else "--TEST-CELL ")
             separator = ": " if protocol == "human" else "="
             assert f"document{separator}{name}\n" in result.stdout
-            assert content in result.stdout
+            assert content.strip() in result.stdout
 
     @pytest.mark.parametrize("document", ["missing", "overview", "USAGE", " usage", "../usage", ""])
     def test_unknown_document_fails_before_loading(
@@ -120,7 +120,7 @@ class TestRegisterSkillCommand:
 
         assert result.exit_code == 0
         assert not result.stderr
-        assert json.loads(result.stdout)["content"] is None
+        assert json.loads(result.stdout)["content"] == ""
 
     def test_unexpected_failure_propagates(self, skill_app: typer.Typer, mocker: MockerFixture) -> None:
         mocker.patch("llm_tool_cli.cli.commands.skills.load_skill_text", side_effect=RuntimeError("broken loader"))

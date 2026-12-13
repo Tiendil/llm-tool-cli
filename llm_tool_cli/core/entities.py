@@ -17,7 +17,7 @@ class BaseEntity(pydantic.BaseModel):
     """Shared validation, copying, and JSON serialization for structured values."""
 
     model_config = pydantic.ConfigDict(
-        str_strip_whitespace=True,
+        str_strip_whitespace=False,
         allow_inf_nan=False,
         validate_default=True,
         extra="forbid",

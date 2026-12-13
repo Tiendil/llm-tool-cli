@@ -21,4 +21,6 @@ class HumanErrorOutputCell(HumanOutputCell):
 
 class HumanWarningOutputCell(HumanOutputCell):
     def render(self, context: RenderContext) -> bytes:
-        return (f"Warning: {self.meta['message']}".rstrip() + "\n\n").encode("utf-8")
+        message = str(self.meta["message"])
+        line = f"Warning: {message}" if message else "Warning:"
+        return (line + "\n\n").encode("utf-8")

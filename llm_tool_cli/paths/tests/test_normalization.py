@@ -31,14 +31,15 @@ class TestProjectPathId:
         with pytest.raises(pydantic.ValidationError):
             pydantic.TypeAdapter(ProjectPathId).validate_python(value)
 
-    def test_model_trims_outer_whitespace_and_preserves_interior_text(self) -> None:
-        model = IdentifierModel.model_validate({"identifier": " @/ directory / file "})
+    @pytest.mark.parametrize("value", ["@/ directory / file ", "@/a/.. "])
+    def test_model_preserves_literal_path_segments(self, value: str) -> None:
+        model = IdentifierModel.model_validate({"identifier": value})
 
-        assert model.model_dump(mode="json") == {"identifier": "@/ directory / file"}
+        assert model.model_dump(mode="json") == {"identifier": value}
         assert IdentifierModel.from_json(model.to_json()) == model
 
-    @pytest.mark.parametrize("value", [" @/a/../file ", "@/a/.. "])
-    def test_model_rejects_noncanonical_identifier_after_trimming(self, value: str) -> None:
+    @pytest.mark.parametrize("value", [" @/file", "@/a/../file ", "@/a/.."])
+    def test_model_rejects_noncanonical_identifiers(self, value: str) -> None:
         with pytest.raises(pydantic.ValidationError):
             IdentifierModel.model_validate({"identifier": value})
 
@@ -227,7 +228,7 @@ class TestNormalizeProjectPathId:
         error = errors[0]
         assert isinstance(error, InvalidProjectPath)
         assert error.code == "invalid_project_path"
-        assert error.path == value.strip()
+        assert error.path == value
 
     @pytest.mark.parametrize(
         "value",
@@ -246,11 +247,11 @@ class TestNormalizeProjectPathId:
         assert normalize_project_path_id(value).unwrap() == value
 
     def test_structured_error(self) -> None:
-        error = normalize_project_path_id("@/../file").unwrap_err()[0]
+        error = normalize_project_path_id("@/../file ").unwrap_err()[0]
 
         assert error.as_record() == {
             "type": "error",
             "code": "invalid_project_path",
             "message": error.format_message(),
-            "path": "@/../file",
+            "path": "@/../file ",
         }

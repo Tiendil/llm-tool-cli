@@ -20,8 +20,6 @@ def to_meta_value(value: object) -> MetaValue:
 
 
 class RenderContext(BaseEntity):
-    model_config = pydantic.ConfigDict(str_strip_whitespace=False)
-
     index: int = pydantic.Field(ge=0)
     total: int = pydantic.Field(ge=1)
     tool_name: ToolName

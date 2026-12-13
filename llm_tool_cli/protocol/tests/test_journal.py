@@ -37,6 +37,21 @@ class TestJournalRecord:
         items.append("two")
         assert record.as_dict()["items"] == ["one"]
 
+    def test_as_dict__preserves_whitespace_in_text_and_attributes(self) -> None:
+        record = JournalRecord(
+            message="  first\nsecond  ",
+            actor_id="  actor  ",
+            attributes={"task": "plain", " task ": {"action": "  retry  "}},
+        )
+
+        assert record.as_dict() == {
+            "message": "  first\nsecond  ",
+            "actor_id": "  actor  ",
+            "timestamp": record.timestamp.isoformat(),
+            "task": "plain",
+            " task ": {"action": "  retry  "},
+        }
+
     def test_timestamp__defaults_to_current_utc_time(self) -> None:
         start = datetime.datetime.now(datetime.UTC)
         record = JournalRecord(message="event")

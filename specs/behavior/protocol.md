@@ -107,7 +107,8 @@ Ids MUST use compact form.
 Automation MUST use shared JSON Lines with top-level metadata, `id`, and `content`.
 Id MUST default to compact form but metadata `id` MUST override it.
 Structured record fields MAY add top-level JSON values and MUST take precedence over the generated `id` and same-named metadata.
-Actual content MUST override any supplied `content` field, stripping nonempty text and converting absent/empty text to null.
+Actual content MUST override any supplied `content` field.
+Absent content MUST be represented as null.
 Kind, media type, and label MUST NOT be added automatically.
 These priorities preserve the flattened record contract.
 
@@ -213,16 +214,15 @@ Immediate journals MUST flush that same stream.
 **Example:** A journal submitted between two results is output immediately.
 A subsequent warning waits until flush, which outputs both results followed by the warning.
 
-Logical strings MUST strip surrounding whitespace while retaining internal whitespace/newlines.
 Compact journals MUST escape backslashes, carriage returns, and line feeds into one physical line without truncation.
-Automation MUST retain normalized values with JSON escaping.
+Automation MUST preserve journal strings with JSON escaping.
 Journal flags MUST NOT replace a cell's own presentation with compact formatting.
 
 External command processors MUST run argument lists directly without shells and capture output.
 Whole braced arguments MUST use record-dictionary fields; embedded placeholders MUST remain literal.
 Missing/null fields MUST become position-preserving empty arguments without declarations.
 Dates/times MUST use ISO format; other values MUST stringify.
-Multiline arguments MUST retain normalized values; destination processors MAY format without mutating records.
+Destination processors MAY format those values without mutating records.
 Empty commands MUST return an invalid-command configuration diagnostic.
 OS execution failures/nonzero exits MUST return a distinct command-execution diagnostic with command, available return code, and diagnostic details.
 Successful subprocess stdout MUST NOT be copied to console.

@@ -37,7 +37,6 @@ Value entities SHOULD be immutable when practical; deduplicatable entities SHOUL
 
 For consistent normalization and validation, defaults SHOULD:
 
-- strip surrounding string whitespace.
 - require finite values in numeric fields.
 - validate defaults.
 - reject unknown fields.
@@ -45,6 +44,8 @@ For consistent normalization and validation, defaults SHOULD:
 - validate assignment when mutation is enabled.
 - avoid attribute-based construction unless a boundary needs it.
 
+The shared base model MUST preserve surrounding whitespace in string keys and values by default.
+Each whitespace normalization policy MUST follow the contract of the affected fields.
 Normalization MUST preserve significant whitespace and exact compatibility values.
 Models SHOULD use Pydantic fields and validators for local constraints and invariants, and field mechanisms for defaults and discriminators, keeping construction and validation consistent.
 Validators SHOULD cover cohesive invariants for understandable, independently testable failures; they MAY inspect jointly constrained fields.

@@ -9,15 +9,15 @@ class _NestedEntity(BaseEntity):
 
 
 class _SampleEntity(BaseEntity):
-    name: str
+    name: str = pydantic.Field(min_length=1)
     nested: _NestedEntity
 
 
 class TestBaseEntity:
-    def test_model_config__strips_strings(self) -> None:
+    def test_model_config__preserves_strings(self) -> None:
         entity = _SampleEntity(name="  value  ", nested=_NestedEntity(values=[]))
 
-        assert entity.name == "value"
+        assert entity.name == "  value  "
 
     @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
     def test_model_config__rejects_non_finite_numbers(self, value: float) -> None:
@@ -49,10 +49,10 @@ class TestBaseEntity:
         assert replaced.name == changes.get("name", "before")
         assert replaced.nested.values == [1, 2]
 
-    def test_replace__does_not_normalize_trusted_changes(self) -> None:
+    def test_replace__does_not_validate_trusted_changes(self) -> None:
         entity = _SampleEntity(name="before", nested=_NestedEntity(values=[]))
 
-        assert entity.replace(name="  after  ").name == "  after  "
+        assert entity.replace(name="").name == ""
 
     def test_to_json__serializes_entity(self) -> None:
         entity = _SampleEntity(name="value", nested=_NestedEntity(values=[1, 2]))
@@ -65,7 +65,8 @@ class TestBaseEntity:
     def test_from_json__deserializes_and_validates_entity(self) -> None:
         entity = _SampleEntity.from_json('{"name": "  value  ", "nested": {"values": [1]}}')
 
-        assert entity == _SampleEntity(name="value", nested=_NestedEntity(values=[1]))
+        assert entity.name == "  value  "
+        assert entity == _SampleEntity(name="  value  ", nested=_NestedEntity(values=[1]))
 
     @pytest.mark.parametrize("json_data", ["{", '{"name": "value", "nested": {"values": ["invalid"]}}'])
     def test_from_json__rejects_invalid_input(self, json_data: str) -> None:

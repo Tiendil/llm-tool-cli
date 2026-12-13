@@ -10,8 +10,6 @@ from llm_tool_cli.paths import PathSegment
 class CacheIdentity(BaseEntity):
     """A storage namespace and literal key, independent of cached payloads."""
 
-    model_config = pydantic.ConfigDict(str_strip_whitespace=False)
-
     namespace: PathSegment
     key: str
 

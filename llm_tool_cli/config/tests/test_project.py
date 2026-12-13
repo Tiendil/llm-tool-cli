@@ -63,12 +63,13 @@ class TestLoadProject:
             assert not runtime_config.is_set()
         assert not project_config.is_set()
 
-    def test_uses_static_filename(self, tmp_path: Path) -> None:
-        (tmp_path / "custom.toml").write_text("count = 3", encoding="utf-8")
-        settings = StaticConfig(tool_name=ToolName("test"), config_filename=ConfigFilename("custom.toml"))
+    def test_uses_literal_static_filename(self, tmp_path: Path) -> None:
+        path = tmp_path / " custom.toml "
+        path.write_text("count = 3", encoding="utf-8")
+        settings = StaticConfig(tool_name=ToolName("test"), config_filename=ConfigFilename(path.name))
         with static_config.scope(settings), load_project(ApplicationConfig, cwd=PathInput(tmp_path)) as result:
             assert result.unwrap().count == 3
-            assert project_config.get().config_path == tmp_path / "custom.toml"
+            assert project_config.get().config_path == path
 
     @pytest.mark.parametrize("explicit", [False, True])
     def test_rejects_config_symlink_without_binding_project(self, tmp_path: Path, explicit: bool) -> None:

@@ -298,7 +298,7 @@ The following operations MUST report rejected paths, including prohibited symbol
 - glob preparation.
 - enumeration.
 
-Its `path` field MUST contain the rejected input with surrounding whitespace removed; containment failures MUST use the supplied filesystem path.
+Its `path` field MUST contain the rejected input or, for containment failures, the supplied filesystem path.
 Consumers MUST be able to distinguish the following without parsing messages:
 
 - invalid paths.
@@ -312,7 +312,7 @@ Any original compilation exception MUST remain a private cause and MUST NOT appe
 Filesystem failures that prevent root or containment resolution, including permission failures and loops during root resolution, MUST produce one resolution-failure diagnostic.
 An inability to expand a home marker during mixed path normalization or resolution MUST use the same failure diagnostic.
 Its `path` field MUST contain the supplied filesystem root for root resolution, the supplied filesystem path for containment resolution, or the original textual input for home expansion.
-Its `reason` field MUST describe the resolution failure, with surrounding whitespace removed from both fields.
+Its `reason` field MUST describe the resolution failure.
 The original exception MUST be retained as a private cause and MUST NOT appear in serialized diagnostics.
 Unexpected failures outside filesystem resolution MUST remain exceptions.
 

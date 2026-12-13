@@ -66,13 +66,13 @@ class TestStreamOutputEmitter:
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
         with runtime_config.scope(runtime_config.get().replace(protocol=protocol)):
-            emitter.journal("starting").unwrap()
+            emitter.journal("  starting  ").unwrap()
         assert len(processor.records) == 1
-        assert processor.records[0].message == "starting"
+        assert processor.records[0].message == "  starting  "
         assert processor.records[0].actor_id == actor
-        assert "starting" in stream.getvalue()
+        assert "  starting  " in stream.getvalue()
 
-    @pytest.mark.parametrize("actor", [None, "worker"])
+    @pytest.mark.parametrize("actor", [None, " worker "])
     def test_journal__custom_factory_receives_explicit_actor_at_each_call(self, actor: str | None) -> None:
         calls: list[tuple[str, str | None]] = []
 
@@ -86,6 +86,7 @@ class TestStreamOutputEmitter:
         emitter.journal("second", actor_id=actor).unwrap()
         assert calls == [("first", actor), ("second", actor)]
         assert [record.message for record in processor.records] == ["1: first", "2: second"]
+        assert [record.actor_id for record in processor.records] == [actor, actor]
 
     def test_emit__direct_cells_do_not_invoke_journal_factory(self) -> None:
         def factory(*, message: str, actor_id: str | None) -> JournalCell:

@@ -302,14 +302,14 @@ class TestEnvironmentError:
 
         assert error.format_message() == "Resource resource.txt: access denied"
 
-    def test_format_message__uses_normalized_context(self) -> None:
+    def test_format_message__preserves_whitespace_in_template_and_context(self) -> None:
         error = ResourceUnavailable(
             path=Path("resource.txt"),
             message="  Resource {error.path}: {error.reason}\n",
             reason="  café\n  {literal}\n",
         )
 
-        assert error.format_message() == "Resource resource.txt: café\n  {literal}"
+        assert error.format_message() == "  Resource resource.txt:   café\n  {literal}\n\n"
 
     def test_as_record__keeps_captured_scope_separate_from_message(self) -> None:
         with error_scope("project", environment=True), error_scope("input {name}", environment=True):

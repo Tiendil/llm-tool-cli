@@ -28,7 +28,7 @@ It MUST remain separate from invocation/workspace settings.
 Unset access MUST raise an internal exception.
 An optional static default filename MUST be required for project setup, not parsing/rendering.
 When supplied, the default filename MUST be a string representing one nonempty filesystem component other than `.` or `..`.
-Static settings MUST strip surrounding whitespace before validating the filename.
+Static settings MUST preserve the supplied filename text.
 Identical initialization MUST succeed unchanged; conflicting names or filenames MUST raise internal errors without replacing settings.
 
 **Example:** Initializing the name `demo` supplies `demo` for storage and the derived `DEMO` label for invalid-protocol output before the root callback runs.
@@ -120,7 +120,7 @@ Unknown names MUST fail through the framework with exit `2` before loading.
 The command MUST NOT require workspace configuration or application-specific runtime preparation.
 
 Protocol selection MUST follow the Protocol selection contract above.
-Success MUST emit one stdout Markdown cell with kind/type `skill` and selected `document`, using consumer content and shared normalization/formatting, then exit `0`.
+Success MUST emit one stdout Markdown cell with kind/type `skill` and selected `document`, carrying consumer content under the Cell formatting contract in `specs/behavior/protocol.md`, then exit `0`.
 Read failures MUST use shared skill-read diagnostics and exit `3`; unexpected exceptions MUST propagate.
 
 ## Version command

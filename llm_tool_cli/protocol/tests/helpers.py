@@ -25,5 +25,5 @@ def assert_error_cells(records: list[dict[str, object]], errors: EnvironmentErro
         expected.pop("scope", None)
         if error.scope:
             content.append("Scope: " + " > ".join(error.scope))
-        expected["content"] = "\n".join(part for part in content if part).strip() or None
+        expected["content"] = "\n".join(part for part in content if part)
         assert actual == expected

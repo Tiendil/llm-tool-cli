@@ -16,9 +16,10 @@ class LLMOutputCell(OutputCell):
         for meta_key, meta_value in sorted(self.meta.items()):
             lines.append(f"{meta_key}={meta_value}")
 
-        if self.content:
+        content = (self.content or "").strip()
+        if content:
             lines.append("")
-            lines.append(self.content.strip())
+            lines.append(content)
 
         lines.append(f"--{label}-CELL {id} END--")
         lines.append("")

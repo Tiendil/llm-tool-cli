@@ -6,6 +6,7 @@ import pytest
 
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.errors import EnvironmentError, error_scope
+from llm_tool_cli.paths.errors import PathResolutionFailed
 from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
 from llm_tool_cli.protocol.output_cells import AutomationOutputCell, HumanErrorOutputCell, LLMOutputCell
@@ -145,7 +146,7 @@ class TestEnvironmentErrorCell:
         assert cell.meta == {"type": "error", "code": "empty"}
 
     @pytest.mark.parametrize("scope", [(), ("project", "input {name}")])
-    @pytest.mark.parametrize("message", ["", "{error.code} failed"])
+    @pytest.mark.parametrize("message", ["", " \t\n ", "  {error.code} failed\n"])
     def test_render__automation_matches_shared_error_assertion(self, scope: tuple[str, ...], message: str) -> None:
         error = EnvironmentError(code="unavailable", message=message, scope=scope)
         cell = EnvironmentErrorCell(error=error).render(Protocol.automation)[0]
@@ -154,6 +155,17 @@ class TestEnvironmentErrorCell:
         record = json.loads(cell.render(context))
 
         assert_error_cells([record], [error])
+
+    def test_render__automation_preserves_path_diagnostic_whitespace(self) -> None:
+        error = PathResolutionFailed(path="/project/ file ", reason="  access denied  ")
+        cell = EnvironmentErrorCell(error=error).render(Protocol.automation)[0]
+        context = RenderContext(index=0, total=1, tool_name=ToolName("test"))
+
+        record = json.loads(cell.render(context))
+
+        assert_error_cells([record], [error])
+        assert record["path"] == "/project/ file "
+        assert record["reason"] == "  access denied  "
 
     @pytest.mark.parametrize("protocol", list(Protocol))
     @pytest.mark.parametrize(

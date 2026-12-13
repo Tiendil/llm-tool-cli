@@ -18,24 +18,16 @@ class TestAutomationOutputCell:
 
         assert json.loads(formatted) == {
             "alpha": "first",
-            "content": "Sample content.",
+            "content": "  Sample content.  ",
             "enabled": True,
             "id": "EjRWeBI0VniSNFZ4EjRWeA",
             "missing": None,
             "zeta": 2,
         }
         assert formatted == (
-            b'{"alpha":"first","content":"Sample content.","enabled":true,'
+            b'{"alpha":"first","content":"  Sample content.  ","enabled":true,'
             b'"id":"EjRWeBI0VniSNFZ4EjRWeA","missing":null,"zeta":2}\n'
         )
-
-    @pytest.mark.parametrize("content", [None, ""])
-    def test_render__serializes_missing_content_as_null(self, content: str | None) -> None:
-        formatted = cell(AutomationOutputCell, content=content).render(
-            RenderContext(index=0, total=1, tool_name=ToolName("tool"))
-        )
-
-        assert json.loads(formatted)["content"] is None
 
     def test_render__preserves_metadata_field_precedence(self) -> None:
         source = cell(AutomationOutputCell, content="Actual content", meta={"id": "metadata-id", "content": "ignored"})
@@ -46,7 +38,7 @@ class TestAutomationOutputCell:
 
     def test_render__preserves_unicode_and_list_metadata(self) -> None:
         source = cell(
-            AutomationOutputCell, content="日本語\nSecond line.", meta={"labels": ["一", "two"], "enabled": False}
+            AutomationOutputCell, content="日本語\nSecond line.", meta={"labels": ["一", " two "], "enabled": False}
         )
 
         formatted = source.render(RenderContext(index=0, total=1, tool_name=ToolName("tool")))
@@ -54,7 +46,7 @@ class TestAutomationOutputCell:
         assert json.loads(formatted) == {
             "id": source.short_id,
             "content": "日本語\nSecond line.",
-            "labels": ["一", "two"],
+            "labels": ["一", " two "],
             "enabled": False,
         }
         assert "日本語".encode() in formatted
@@ -66,8 +58,8 @@ class TestAutomationOutputCell:
             media_type=None,
             content=None,
             record={
-                "path": "@/dir/item.txt",
-                "entries": [{"title": "café", "values": [0.5, None, False]}, {}],
+                "path": "@/dir/item.txt ",
+                "entries": [{"title": "café", " title ": "  tea  ", "values": [0.5, None, False]}, {}],
             },
         )
 
@@ -75,17 +67,15 @@ class TestAutomationOutputCell:
 
         assert cell_payloads([json.loads(formatted)]) == [
             {
-                "path": "@/dir/item.txt",
-                "entries": [{"title": "café", "values": [0.5, None, False]}, {}],
+                "path": "@/dir/item.txt ",
+                "entries": [{"title": "café", " title ": "  tea  ", "values": [0.5, None, False]}, {}],
                 "content": None,
             }
         ]
         assert len(formatted.splitlines()) == 1
 
-    @pytest.mark.parametrize(("content", "expected"), [("  Actual  content.  ", "Actual  content."), (None, None)])
-    def test_render__merges_metadata_record_and_content_in_precedence_order(
-        self, content: str | None, expected: str | None
-    ) -> None:
+    @pytest.mark.parametrize("content", ["  Actual  content.\n  Second line.  ", None, "", " \t\n "])
+    def test_render__merges_metadata_record_and_content_in_precedence_order(self, content: str | None) -> None:
         source = AutomationOutputCell(
             kind="item",
             media_type="text/markdown",
@@ -98,9 +88,9 @@ class TestAutomationOutputCell:
 
         assert json.loads(formatted) == {
             "id": "record-id",
-            "content": expected,
+            "content": content,
             "entry": {"nested": True},
-            "label": "padded",
+            "label": "  padded  ",
         }
 
     @pytest.mark.parametrize(

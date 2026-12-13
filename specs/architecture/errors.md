@@ -134,7 +134,6 @@ Concrete environment-error classes MUST provide actionable corrective guidance t
 Corrective guidance MUST NOT be embedded in diagnostic messages or context fields.
 Error-producing call sites MUST supply only varying diagnostic context and MUST NOT construct or append corrective guidance.
 Messages and corrective guidance MAY reference context through `{error.<field>}` formatting.
-Environment-error string fields MUST use the shared base entity's normalization, including stripping surrounding whitespace.
 The shared environment-error model MUST remain independent of protocol-specific fields and rendering behavior.
 Consumers MAY extend it with their own presentation metadata.
 Environment-error context MUST contain values that can be rendered deterministically.

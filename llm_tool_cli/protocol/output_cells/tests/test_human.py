@@ -102,12 +102,22 @@ class TestHumanErrorOutputCell:
 
 
 class TestHumanWarningOutputCell:
-    @pytest.mark.parametrize("message", ["first\nsecond", "café", ""])
-    def test_render__shows_warning_message_without_record_fields(self, message: str) -> None:
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("first\nsecond", "Warning: first\nsecond"),
+            ("café", "Warning: café"),
+            ("  caution  ", "Warning:   caution  "),
+            ("", "Warning:"),
+            (" \t\n ", "Warning:  \t\n "),
+        ],
+    )
+    def test_render__shows_warning_message_without_record_fields(self, message: str, expected: str) -> None:
         source = HumanWarningOutputCell.build_meta(kind="warning", type="warning", message=message)
         original = source.model_dump()
 
         formatted = source.render(RenderContext(index=0, total=1, tool_name=ToolName("tool"))).decode()
 
-        assert formatted == f"Warning: {message}".rstrip() + "\n\n"
+        assert formatted == expected + "\n\n"
+        assert source.meta["message"] == message
         assert source.model_dump() == original

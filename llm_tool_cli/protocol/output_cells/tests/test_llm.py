@@ -53,9 +53,10 @@ class TestLLMOutputCell:
             "--TOOL-CELL EjRWeBI0VniSNFZ4EjRWeA END--\n"
         )
 
-    def test_render__omits_empty_content_section(self) -> None:
+    @pytest.mark.parametrize("content", ["", " \t\n "])
+    def test_render__omits_blank_content_section(self, content: str) -> None:
         formatted = (
-            cell(LLMOutputCell, content="", meta={})
+            cell(LLMOutputCell, content=content, meta={})
             .render(RenderContext(index=0, total=1, tool_name=ToolName("tool")))
             .decode()
         )

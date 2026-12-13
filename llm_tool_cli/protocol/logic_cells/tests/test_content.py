@@ -5,7 +5,7 @@ from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.protocol.errors import ContentWithoutMediaType
 from llm_tool_cli.protocol.logic_cells import ContentCell
 from llm_tool_cli.protocol.output_cells import AutomationOutputCell, HumanOutputCell, LLMOutputCell
-from llm_tool_cli.protocol.output_cells.base import OutputCell
+from llm_tool_cli.protocol.output_cells.base import MetaValue, OutputCell
 
 
 class TestContentCell:
@@ -21,17 +21,20 @@ class TestContentCell:
             (Protocol.automation, AutomationOutputCell),
         ],
     )
-    @pytest.mark.parametrize(("media_type", "content"), [("text/markdown", "café"), (None, None), ("text/plain", "")])
+    @pytest.mark.parametrize(
+        ("media_type", "content"), [("text/markdown", "  café\n "), (None, None), ("text/plain", "")]
+    )
     def test_render__preserves_payload_and_creates_fresh_output(
         self, protocol: Protocol, cell_type: type[OutputCell], media_type: str | None, content: str | None
     ) -> None:
-        cell = ContentCell(
-            kind="item",
-            media_type=media_type,
-            content=content,
-            meta={"labels": ["one", "two"], "enabled": True, "empty": None},
-        )
-        original = cell.model_dump()
+        meta: dict[str, MetaValue] = {
+            "labels": [" one ", "two"],
+            " labels ": "  distinct key  ",
+            "enabled": True,
+            "empty": None,
+        }
+        cell = ContentCell(kind="item", media_type=media_type, content=content, meta=meta)
+        original = {"kind": "item", "media_type": media_type, "content": content, "meta": meta}
 
         first = cell.render(protocol)
         second = cell.render(protocol)

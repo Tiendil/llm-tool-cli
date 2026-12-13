@@ -81,7 +81,7 @@ class TestReportErrorsAndExit:
     def test_errors_are_reported_without_journal_processing(self, mocker: MockerFixture) -> None:
         initialize(name=ToolName("test"))
         failures: EnvironmentErrors = [
-            InvalidArguments(reason="first\nsecond"),
+            InvalidArguments(reason="  first\nsecond  "),
             EnvironmentError(code="unavailable", message="Service unavailable"),
             JournalCommandFailed(command=["another-tool"], returncode=7, details="failed elsewhere"),
         ]
@@ -99,8 +99,8 @@ class TestReportErrorsAndExit:
         factory.assert_not_called()
         records = [json.loads(line) for line in stream.getvalue().splitlines()]
         assert [record["code"] for record in records[:3]] == [error.code for error in failures]
-        assert records[0]["content"] == "first\nsecond"
-        assert records[0]["reason"] == "first\nsecond"
+        assert records[0]["content"] == "  first\nsecond  "
+        assert records[0]["reason"] == "  first\nsecond  "
         assert records[3]["message"] == "retained"
         assert len(records) == 4
         assert [error.as_record() for error in failures] == original

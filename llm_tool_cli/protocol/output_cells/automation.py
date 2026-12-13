@@ -12,5 +12,4 @@ class AutomationOutputCell(OutputCell):
     )
 
     def render(self, context: RenderContext) -> bytes:
-        content = self.content.strip() if self.content else None
-        return to_jsonl({"id": self.short_id, **self.meta, **self.record, "content": content}).encode("utf-8")
+        return to_jsonl({"id": self.short_id, **self.meta, **self.record, "content": self.content}).encode("utf-8")
