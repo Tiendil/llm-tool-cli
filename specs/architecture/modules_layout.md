@@ -178,8 +178,8 @@ The public path boundary MUST provide:
 - filesystem conversion.
 
 Operations MUST distinguish fallible resolution/validation from direct operations whose typed preconditions establish valid input.
-`paths.globs` MUST own capture validation, matching, and shared preparation/compilation reused by enumeration.
-`paths.enumeration` MUST own enumeration/traversal.
+`paths.globs` MUST own filesystem-independent glob operations.
+`paths.enumeration` MUST own file discovery and use `paths.globs` for pattern matching.
 `paths.errors` MUST own typed failures for:
 
 - invalid paths.

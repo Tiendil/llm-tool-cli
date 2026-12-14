@@ -188,17 +188,10 @@ It MUST support files, directories, and missing targets without imposing existen
 
 ## Glob patterns
 
-Patterns MUST accept these forms with the same containment and input-normalization rules as mixed path resolution:
+Operations on glob patterns MUST be filesystem-independent.
 
-- project-root-anchored.
-- root-relative.
-- absolute.
-- home-relative.
-
-Pattern preparation MUST resolve only the literal prefix preceding the first wildcard and normalize the remaining components lexically.
-Wildcard syntax MUST NOT be resolved as a concrete filesystem name.
-A symbolic link in the literal prefix preceding the first wildcard MUST be rejected before traversal.
-The project root itself MUST be treated as a literal path even when its directory names contain glob metacharacters.
+Glob normalization MUST accept only nonempty project-root-anchored and root-relative patterns.
+It MUST produce a root-anchored pattern by normalizing path components lexically and preserving wildcard and capture syntax in the retained components.
 
 Glob matching MUST use `/` as the separator and match case sensitively.
 Within a segment, `*`, `?`, and bracket character classes MUST retain shell-style matching semantics.
@@ -217,26 +210,43 @@ Malformed capture syntax, including an unclosed capture, MUST fail validation.
 `{**name}` MUST capture zero or more characters across separators, including before a literal suffix.
 `{**name}/` MUST also allow zero directory levels, exposing an empty string for an omitted directory capture.
 Captures MUST be greedy, subject to matching the rest of the pattern.
-Capture-name extraction MUST validate syntax without accessing the filesystem or performing template substitution.
+Capture-name inspection MUST return the names declared by the parsed pattern without performing template substitution.
 
 **Example:** `@/src/{**module_path}.py` matches `@/src/core/api.py` with `module_path` equal to `core/api`.
 The pattern `@/src/{**package}/{*module}.py` matches `@/src/api.py` with an empty `package` and `module` equal to `api`.
 The pattern `@/src/a**.py` matches both `@/src/a.py` and `@/src/a/nested.py`.
 
-Matching MUST accept an already canonical identifier and compare the entire identifier against the prepared pattern.
+Normalized patterns MUST support comparison with captures omitted while preserving wildcard boundaries and the paths they match.
+In this comparison, patterns that differ only in capture names or in which wildcards carry captures MUST compare equal.
+
+**Example:** The normalized patterns `@/src/{**package}/{*module}.py` and `@/src/**/*.py` have equal matchers when captures are omitted.
+The pattern `@/src/{*prefix}{*suffix}.py` retains two wildcards restricted to the same segment, so its matcher differs from the matcher for `@/src/**.py`.
+
+Matching MUST accept an already canonical identifier and compare the entire identifier against the lexically normalized pattern.
 It MUST NOT require the referenced target to exist.
 A successful match MUST return capture values, including an empty mapping when the pattern has no captures.
-A non-match MUST be distinguishable from invalid-pattern and filesystem-resolution failures.
+A non-match MUST be distinguishable from a rejected pattern.
 
 ## File enumeration
 
-File enumeration MUST use the same pattern preparation and matching grammar as identifier matching.
+File enumeration MUST accept pattern text in the input forms defined in [Mixed path resolution](#mixed-path-resolution).
+
+Enumeration MUST resolve the project root and normalize the pattern lexically before traversal.
+After home expansion and normalization, absolute and home-relative patterns MUST lie at or below the supplied absolute root spelling or the resolved project root.
+Other normalized patterns MUST lie at or below the resolved project root.
+Enumeration MUST use the supplied spelling when both apply and treat the root as literal text.
+A symbolic link reached in the normalized literal prefix MUST produce an invalid-path diagnostic identifying the link.
+
+**Example:** The pattern `guides/../*.md` normalizes to `@/*.md` and enumerates root-level Markdown files without inspecting `guides`.
+
+File enumeration MUST use the same matching grammar as identifier matching.
 It MUST return unique canonical identifiers for existing regular files matching the pattern under the project root.
 The default pattern MUST recursively select all files.
 Enumeration MUST NOT expose captures as additional result data.
 Files MUST be returned in lexicographic path-component order, with duplicates from recursive patterns removed.
 
-Enumeration MUST skip every symbolic link encountered through matching without following its target, including:
+Enumeration MUST skip symbolic links reached by matching a wildcard or by descending below a wildcard-selected directory.
+It MUST skip these links without following their targets, including:
 
 - file links.
 - directory links.
@@ -295,7 +305,7 @@ The following operations MUST report rejected paths, including prohibited symbol
 
 - normalization.
 - resolution.
-- glob preparation.
+- glob normalization.
 - enumeration.
 
 Its `path` field MUST contain the rejected input or, for containment failures, the supplied filesystem path.
@@ -306,7 +316,7 @@ Consumers MUST be able to distinguish the following without parsing messages:
 - resolution failures.
 - enumeration failures.
 
-Invalid glob syntax MUST produce one diagnostic with the rejected pattern in `pattern` and a description in `reason`.
+Invalid glob syntax MUST produce one diagnostic with the originally supplied pattern in `pattern` and a description in `reason`.
 Any original compilation exception MUST remain a private cause and MUST NOT appear in serialized diagnostics.
 
 Filesystem failures that prevent root or containment resolution, including permission failures and loops during root resolution, MUST produce one resolution-failure diagnostic.

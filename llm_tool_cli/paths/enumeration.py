@@ -1,26 +1,49 @@
 """Deterministic project-file discovery without symlink traversal."""
 
+import os.path
 import stat
 from collections.abc import Iterator
 from pathlib import Path
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
-from llm_tool_cli.paths.errors import FilesUnreadable
+from llm_tool_cli.paths.errors import FilesUnreadable, InvalidProjectPath
 from llm_tool_cli.paths.filesystem import (
+    ProjectRootPath,
     ResolvedProjectPath,
+    _project_path_input,
     project_path_id_from_resolved,
     resolve_project_root,
 )
-from llm_tool_cli.paths.globs import FileGlobPattern, _compile_glob, _pattern_parts
+from llm_tool_cli.paths.globs import FileGlobPattern, _compile_parts, _GlobPart
 from llm_tool_cli.paths.normalization import ProjectPathId
 
 
-def _glob_files(path: Path, parts: tuple[str, ...]) -> Iterator[Path]:  # noqa: CCR001
+@unwrap_to_error
+def _project_glob(pattern: str, root: ProjectRootPath, supplied_root: Path) -> Result[FileGlobPattern]:
+    """Interpret the pattern relative to the selected root without inspecting entries."""
+    candidate = _project_path_input(pattern, root).unwrap()
+    normalized = Path(os.path.normpath(candidate))
+    input_path = Path(pattern)
+    if input_path.is_absolute() or (input_path.parts and input_path.parts[0].startswith("~")):
+        root_spelling = supplied_root.absolute()
+        if normalized.is_relative_to(root_spelling):
+            normalized = root / normalized.relative_to(root_spelling)
+    if not normalized.is_relative_to(root):
+        return Err([InvalidProjectPath(path=str(candidate))])
+    relative = normalized.relative_to(root)
+    text = "@/" + "/".join(relative.parts)
+    return FileGlobPattern._parse(text, input_text=pattern)
+
+
+def _glob_files(path: Path, parts: tuple[_GlobPart, ...], *, explicit: bool = True) -> Iterator[Path]:  # noqa: CCR001
+    """Walk matching paths and reject links in the literal prefix."""
     try:
         mode = path.lstat().st_mode
     except (FileNotFoundError, NotADirectoryError):
         return
 
+    if explicit and stat.S_ISLNK(mode):
+        Err([InvalidProjectPath(path=str(path))]).unwrap()
     if not parts:
         if stat.S_ISREG(mode):
             yield path
@@ -29,16 +52,17 @@ def _glob_files(path: Path, parts: tuple[str, ...]) -> Iterator[Path]:  # noqa: 
         return
 
     segment, *remaining = parts
-    compiled, recursive = _compile_glob(FileGlobPattern(segment)).unwrap()
-    if recursive:
-        compiled, _ = _compile_glob(FileGlobPattern("/".join(parts))).unwrap()
+    if segment.recursive:
+        compiled = _compile_parts(parts, include_captures=False)
         for entry in _walk_files(path):
             if compiled.fullmatch(entry.relative_to(path).as_posix()):
                 yield entry
         return
+    compiled = _compile_parts((segment,), include_captures=False)
+    explicit = explicit and segment.literal
     for entry in sorted(path.iterdir()):
         if compiled.fullmatch(entry.name):
-            yield from _glob_files(entry, tuple(remaining))
+            yield from _glob_files(entry, tuple(remaining), explicit=explicit)
 
 
 def _walk_files(path: Path) -> Iterator[Path]:
@@ -55,18 +79,18 @@ def _walk_files(path: Path) -> Iterator[Path]:
 
 
 @unwrap_to_error
-def enumerate_files(root: Path, pattern: FileGlobPattern = FileGlobPattern("**/*")) -> Result[list[ProjectPathId]]:
-    """Find regular files matching a project-relative or root-anchored glob.
+def enumerate_files(root: Path, pattern: str = "**/*") -> Result[list[ProjectPathId]]:
+    """Find regular files under the project root using a glob.
 
-    Support absolute and home-relative patterns through shared path resolution.
+    Interpret root-anchored, root-relative, absolute, and home-relative inputs.
+    Normalize the pattern lexically before inspecting search paths.
     Include hidden entries, skip all discovered symlinks, and reject symlinks
-    in explicit pattern components. Return unique ids in path-component order.
+    in the literal prefix. Return unique ids in path-component order.
     """
     project_root = resolve_project_root(root).unwrap()
-    parts = _pattern_parts(pattern, project_root).unwrap()
-    _compile_glob(FileGlobPattern("/".join(parts))).unwrap()
+    normalized = _project_glob(pattern, project_root, root).unwrap()
     try:
-        paths = sorted(set(_glob_files(project_root, parts)))
+        paths = sorted(set(_glob_files(project_root, normalized._parts)))
     except OSError as error:
         return Err([FilesUnreadable(path=str(project_root), reason=str(error)).with_cause(error)])
     return Ok([project_path_id_from_resolved(ResolvedProjectPath(path), project_root) for path in paths])

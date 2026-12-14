@@ -22,7 +22,7 @@ from llm_tool_cli.paths.filesystem import (
     resolve_root_anchored_path,
     validate_relative_project_path,
 )
-from llm_tool_cli.paths.globs import FileGlobPattern, glob_capture_names, match_glob
+from llm_tool_cli.paths.globs import FileGlobPattern
 from llm_tool_cli.paths.normalization import (
     ProjectPathId,
     contains_path,
@@ -44,10 +44,8 @@ __all__ = [
     "ResolvedProjectPath",
     "contains_path",
     "enumerate_files",
-    "glob_capture_names",
     "is_project_path_id",
     "join_path",
-    "match_glob",
     "normalize_path",
     "normalize_project_path_id",
     "project_path_id_from_filesystem",

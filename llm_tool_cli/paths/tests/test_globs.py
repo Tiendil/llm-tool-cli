@@ -3,98 +3,108 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
-from llm_tool_cli.paths import FileGlobPattern, ProjectPathId, ProjectRootPath, glob_capture_names, match_glob
-from llm_tool_cli.paths.errors import InvalidGlobPattern, InvalidProjectPath, PathResolutionFailed
-from llm_tool_cli.paths.globs import _compile_glob, _pattern_parts
+from llm_tool_cli.paths import FileGlobPattern, ProjectPathId
+from llm_tool_cli.paths.errors import InvalidGlobPattern, InvalidProjectPath
 
 
-class TestPatternParts:
-    @pytest.mark.parametrize("pattern", ["@/", "@/.", "@/a/..", ".", "nested/.."])
-    def test_root_pattern_has_no_components(self, tmp_path: Path, pattern: str) -> None:
-        assert _pattern_parts(FileGlobPattern(pattern), ProjectRootPath(tmp_path)).unwrap() == ()
-
-    def test_resolves_literal_prefix_before_normalizing_remaining_parts(self, tmp_path: Path) -> None:
-        assert _pattern_parts(FileGlobPattern("nested/../**/*.py"), ProjectRootPath(tmp_path)).unwrap() == (
-            "**",
-            "*.py",
-        )
-
-    def test_root_metacharacters_are_literal(self, tmp_path: Path) -> None:
-        root = tmp_path / "[project]*?"
-        root.mkdir()
-        (root / "link").symlink_to(root)
-
-        assert _pattern_parts(FileGlobPattern("link/*.py"), ProjectRootPath(root)).is_err(InvalidProjectPath)
-
-    def test_resolution_failure_retains_the_cause(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        cause = PermissionError("denied")
-        mocker.patch.object(Path, "resolve", side_effect=cause)
-
-        failure = _pattern_parts(FileGlobPattern("src/*.py"), ProjectRootPath(tmp_path)).unwrap_err()[0]
-
-        assert isinstance(failure, PathResolutionFailed)
-        assert failure.path == str(tmp_path / "src/*.py")
-        assert failure.cause == cause
-
-    @pytest.mark.parametrize("pattern", ["", "../*", "@/../*", "@/a/"])
-    def test_invalid_path_is_not_a_pattern(self, tmp_path: Path, pattern: str) -> None:
-        assert _pattern_parts(FileGlobPattern(pattern), ProjectRootPath(tmp_path)).is_err(InvalidProjectPath)
-
-
-class TestCompileGlob:
+class TestFileGlobPattern:
     @pytest.mark.parametrize(
-        ("pattern", "matching", "nonmatching", "recursive"),
-        [
-            ("*.py", "a.py", "dir/a.py", False),
-            ("a?.py", "a1.py", "a/1.py", False),
-            ("[ab].py", "a.py", "c.py", False),
-            ("[!a].py", "b.py", "a.py", False),
-            ("[a-z].py", "b.py", "B.py", False),
-            ("star[*].py", "star*.py", "starfile.py", False),
-            ("[[]file].py", "[file].py", "file.py", False),
-            ("[]].py", "].py", "a.py", False),
-            ("[**].py", "*.py", "dir/a.py", False),
-            ("[abc", "[abc", "a", False),
-            ("[a/b]", "[a/b]", "a", False),
-            ("**/*.py", "a.py", "a.txt", True),
-            ("a**.py", "a/deep/file.py", "b.py", True),
-            ("**", "line\nbreak.py", "", True),
-            ("{variable}", "{variable}", "value", False),
-            ("a\\b", "a\\b", "a/b", False),
-        ],
+        "pattern",
+        ["{*bad-name}", "{**}", "{***name}", "{*unclosed", "{*x}/{**x}", "@/src/{*1module}.py"],
     )
-    def test_wildcard_semantics(self, pattern: str, matching: str, nonmatching: str, recursive: bool) -> None:
-        compiled, actual_recursive = _compile_glob(FileGlobPattern(pattern)).unwrap()
-
-        assert compiled.fullmatch(matching) is not None
-        if nonmatching:
-            assert compiled.fullmatch(nonmatching) is None
-        assert actual_recursive == recursive
-
-    @pytest.mark.parametrize("pattern", ["{*bad-name}", "{**}", "{***name}", "{*unclosed", "{*x}/{**x}"])
-    def test_invalid_captures_return_diagnostics(self, pattern: str) -> None:
-        failure = _compile_glob(FileGlobPattern(pattern)).unwrap_err()[0]
+    def test_parse__invalid_capture_diagnostics(self, pattern: str) -> None:
+        [failure] = FileGlobPattern.parse(pattern).unwrap_err()
 
         assert isinstance(failure, InvalidGlobPattern)
-        assert failure.code == "invalid_glob_pattern"
         assert failure.pattern == pattern
         assert failure.reason
 
+    def test_parse__keeps_text_and_extracts_captures_without_resolution(self, mocker: MockerFixture) -> None:
+        resolve = mocker.patch.object(Path, "resolve")
+        text = "{base}/{**package}/{*module}.py"
 
-class TestGlobCaptureNames:
-    def test_extracts_captures_without_interpreting_templates_or_escaped_stars(self) -> None:
-        assert glob_capture_names(FileGlobPattern("{base}/{**package}/{*module}.py")).unwrap() == {
-            "package",
-            "module",
-        }
-        assert glob_capture_names(FileGlobPattern("{[*]literal}.py")).unwrap() == set()
-        assert glob_capture_names(FileGlobPattern("")).unwrap() == set()
+        pattern = FileGlobPattern.parse(text).unwrap()
 
-    def test_invalid_capture_names_are_rejected(self) -> None:
-        assert glob_capture_names(FileGlobPattern("{*bad-name}")).is_err(InvalidGlobPattern)
+        assert pattern.text == text
+        assert pattern.capture_names == {"package", "module"}
+        assert FileGlobPattern.parse("{[*]literal}.py").unwrap().capture_names == set()
+        assert FileGlobPattern.parse("[{*literal}].py").unwrap().capture_names == set()
+        assert FileGlobPattern.parse("").unwrap().capture_names == set()
+        resolve.assert_not_called()
 
+    @pytest.mark.parametrize("pattern", ["@/", "@/.", "@/a/..", ".", "nested/.."])
+    def test_normalize__root_pattern(self, pattern: str) -> None:
+        normalized = FileGlobPattern.parse(pattern).unwrap().normalize().unwrap()
 
-class TestMatchGlob:
+        assert normalized.text == "@/"
+
+    def test_normalize__preserves_captures_in_retained_components(self) -> None:
+        pattern = FileGlobPattern.parse("nested/../src/{*discard}/../{**package}/{*module}.py").unwrap()
+
+        normalized = pattern.normalize().unwrap()
+
+        assert normalized.text == "@/src/{**package}/{*module}.py"
+        assert normalized.capture_names == {"package", "module"}
+
+    @pytest.mark.parametrize("pattern", ["", "../*", "@/../*", "@/a/", "/project/*.py", "~/src/*.py"])
+    def test_normalize__invalid_path(self, pattern: str) -> None:
+        [failure] = FileGlobPattern.parse(pattern).unwrap().normalize().unwrap_err()
+
+        assert isinstance(failure, InvalidProjectPath)
+        assert failure.path == pattern
+
+    def test_matcher__compares_normalized_membership_without_capture_names(self) -> None:
+        captured = FileGlobPattern.parse("src/{**package}/{*module}.py").unwrap().normalize().unwrap()
+        plain = FileGlobPattern.parse("@/src/**/*.py").unwrap().normalize().unwrap()
+        renamed = FileGlobPattern.parse("@/src/{**directory}/{*name}.py").unwrap().normalize().unwrap()
+
+        matcher = captured.matcher(include_captures=False)
+
+        assert matcher == plain.matcher(include_captures=False)
+        assert matcher == renamed.matcher(include_captures=False)
+        assert captured.match(ProjectPathId("@/src/api.py")).unwrap() == {"package": "", "module": "api"}
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            ("@/src/{*left}{*right}.py", "@/src/**.py"),
+            ("@/src/[{*literal}].py", "@/src/[*].py"),
+        ],
+    )
+    def test_matcher__preserves_wildcard_boundaries_and_bracket_classes(self, first: str, second: str) -> None:
+        first_matcher = FileGlobPattern.parse(first).unwrap().matcher(include_captures=False)
+        second_matcher = FileGlobPattern.parse(second).unwrap().matcher(include_captures=False)
+
+        assert first_matcher != second_matcher
+
+    @pytest.mark.parametrize(
+        ("pattern", "matching", "nonmatching"),
+        [
+            ("*.py", "a.py", "dir/a.py"),
+            ("a?.py", "a1.py", "a/1.py"),
+            ("[ab].py", "a.py", "c.py"),
+            ("[!a].py", "b.py", "a.py"),
+            ("[a-z].py", "b.py", "B.py"),
+            ("star[*].py", "star*.py", "starfile.py"),
+            ("[[]file].py", "[file].py", "file.py"),
+            ("[]].py", "].py", "a.py"),
+            ("[**].py", "*.py", "dir/a.py"),
+            ("[{*literal}].py", "e.py", "example.py"),
+            ("[abc", "[abc", "a"),
+            ("[a/b]", "[a/b]", "a"),
+            ("**/*.py", "a.py", "a.txt"),
+            ("a**.py", "a/deep/line\nbreak.py", "b.py"),
+            ("a**/b.py", "ab.py", "dir/ab.py"),
+            ("{variable}", "{variable}", "value"),
+            ("a\\b", "a\\b", "a/b"),
+        ],
+    )
+    def test_match__wildcard_semantics(self, pattern: str, matching: str, nonmatching: str) -> None:
+        glob_pattern = FileGlobPattern.parse(pattern).unwrap()
+
+        assert glob_pattern.match(ProjectPathId("@/" + matching)).unwrap() == {}
+        assert glob_pattern.match(ProjectPathId("@/" + nonmatching)).unwrap() is None
+
     @pytest.mark.parametrize(
         ("pattern", "path", "expected"),
         [
@@ -114,35 +124,29 @@ class TestMatchGlob:
             ("src/{**package}/{*module}.py", "@/src/one/two/api.py", {"package": "one/two", "module": "api"}),
             ("src/*.py", "@/src/file.py", {}),
             ("src/**", "@/src", None),
+            ("src/{*left}{*right}.py", "@/src/name.py", {"left": "name", "right": ""}),
+            ("src/{*left}{*right}.py", "@/src/nested/name.py", None),
         ],
     )
-    def test_matches_missing_references(
-        self, tmp_path: Path, pattern: str, path: str, expected: dict[str, str] | None
+    def test_match__accepts_missing_references(self, pattern: str, path: str, expected: dict[str, str] | None) -> None:
+        assert FileGlobPattern.parse(pattern).unwrap().match(ProjectPathId(path)).unwrap() == expected
+
+    def test_match__reports_rejected_pattern(self) -> None:
+        pattern = FileGlobPattern.parse("../*.py").unwrap()
+
+        assert pattern.match(ProjectPathId("@/file.py")).is_err(InvalidProjectPath)
+
+    def test_match__treats_a_symlink_prefix_as_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
     ) -> None:
-        assert match_glob(ProjectPathId(path), FileGlobPattern(pattern), tmp_path).unwrap() == expected
-
-    def test_does_not_resolve_glob_syntax_as_a_symlink(self, tmp_path: Path) -> None:
-        (tmp_path / "src").mkdir()
-        (tmp_path / "src/*.py").symlink_to(tmp_path / "missing")
-
-        assert match_glob(ProjectPathId("@/src/a.py"), FileGlobPattern("@/src/*.py"), tmp_path).unwrap() == {}
-
-    @pytest.mark.parametrize("pattern", ["link/*.py", "link/../*.py", "@/link/*.py"])
-    def test_literal_symlink_prefix_is_rejected(self, tmp_path: Path, pattern: str) -> None:
         (tmp_path / "link").symlink_to(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        resolve = mocker.spy(Path, "resolve")
+        lstat = mocker.spy(Path, "lstat")
 
-        assert match_glob(ProjectPathId("@/a.py"), FileGlobPattern(pattern), tmp_path).is_err(InvalidProjectPath)
+        pattern = FileGlobPattern.parse("link/{*module}.py").unwrap()
 
-    def test_root_resolution_precedes_pattern_validation(self, tmp_path: Path) -> None:
-        root = tmp_path / "loop"
-        root.symlink_to(root)
-
-        assert match_glob(ProjectPathId("@/a.py"), FileGlobPattern("@/../*"), root).is_err(PathResolutionFailed)
-
-    def test_absolute_and_home_patterns(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("HOME", str(tmp_path))
-        for pattern in [str(tmp_path / "*.py"), "~/*.py"]:
-            assert match_glob(ProjectPathId("@/a.py"), FileGlobPattern(pattern), tmp_path).unwrap() == {}
-
-    def test_syntax_failures_are_preserved(self, tmp_path: Path) -> None:
-        assert match_glob(ProjectPathId("@/a.py"), FileGlobPattern("{*bad-name}"), tmp_path).is_err(InvalidGlobPattern)
+        assert pattern.normalize().unwrap().text == "@/link/{*module}.py"
+        assert pattern.match(ProjectPathId("@/link/api.py")).unwrap() == {"module": "api"}
+        resolve.assert_not_called()
+        lstat.assert_not_called()

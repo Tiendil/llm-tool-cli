@@ -1,52 +1,143 @@
-"""Shared project glob preparation, matching, and named captures."""
+"""Lexical project glob normalization, matching, and named captures."""
 
 import fnmatch
-import glob
-import os.path
 import re
-from pathlib import Path
-from typing import NewType
+from typing import NamedTuple, Never, Self
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
-from llm_tool_cli.paths.errors import InvalidGlobPattern, InvalidProjectPath, PathResolutionFailed
-from llm_tool_cli.paths.filesystem import (
-    ProjectRootPath,
-    _project_path_input,
-    _validate_no_symlinks,
-    resolve_project_root,
-)
-from llm_tool_cli.paths.normalization import ProjectPathId, project_path_parts
+from llm_tool_cli.paths.errors import InvalidGlobPattern, InvalidProjectPath
+from llm_tool_cli.paths.normalization import ProjectPathId, normalize_project_path_id, project_path_parts
 
-FileGlobPattern = NewType("FileGlobPattern", str)
-"""A supplied filesystem glob without validity or containment guarantees."""
+_RECURSIVE_WILDCARD = ".*"
 
 
-@unwrap_to_error
-def _pattern_parts(pattern: FileGlobPattern, root: ProjectRootPath) -> Result[tuple[str, ...]]:
-    """Resolve the literal prefix without treating glob syntax as filenames."""
-    candidate = _project_path_input(pattern, root).unwrap()
-    parts = candidate.parts
-    start = len(root.parts) if candidate.is_relative_to(root) else 0
-    first_magic = next((index for index in range(start, len(parts)) if glob.has_magic(parts[index])), len(parts))
-    prefix = Path(*parts[:first_magic])
-    try:
-        _validate_no_symlinks(prefix, root).unwrap()
-        resolved = prefix.resolve().joinpath(*parts[first_magic:])
-    except (OSError, RuntimeError) as error:
-        return Err([PathResolutionFailed(path=str(candidate), reason=str(error)).with_cause(error)])
-    normalized = Path(os.path.normpath(resolved))
-    if not normalized.is_relative_to(root):
-        return Err([InvalidProjectPath(path=str(candidate))])
-    return Ok(normalized.relative_to(root).parts)
+class _GlobToken(NamedTuple):
+    expression: str
+    capture: str | None = None
+
+    def as_regex(self, *, include_captures: bool) -> str:
+        if include_captures and self.capture is not None:
+            return f"(?P<{self.capture}>{self.expression})"
+        return self.expression
 
 
-def _compile_glob(pattern: FileGlobPattern) -> Result[tuple[re.Pattern[str], bool]]:  # noqa: CCR001, TAE002
-    """Compile path syntax and report whether it can cross directory boundaries."""
-    regex: list[str] = []
-    recursive = False
-    index = 0
+class _GlobPart(NamedTuple):
+    text: str
+    tokens: tuple[_GlobToken, ...]
+    literal: bool
+
+    @property
+    def recursive(self) -> bool:
+        return any(token.expression == _RECURSIVE_WILDCARD for token in self.tokens)
+
+
+class FileGlobPattern:
+    """An immutable glob with its text and validated syntax."""
+
+    __slots__ = ("_text", "_parts", "_matcher")
+
+    _text: str
+    _parts: tuple[_GlobPart, ...]
+    _matcher: re.Pattern[str]
+
+    def __init__(self, text: str, *, _parts: tuple[_GlobPart, ...], _matcher: re.Pattern[str]) -> None:
+        object.__setattr__(self, "_text", text)
+        object.__setattr__(self, "_parts", _parts)
+        object.__setattr__(self, "_matcher", _matcher)
+
+    def __setattr__(self, name: str, value: object) -> Never:
+        raise AttributeError("FileGlobPattern is immutable.")
+
+    def __delattr__(self, name: str) -> Never:
+        raise AttributeError("FileGlobPattern is immutable.")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, FileGlobPattern):
+            return NotImplemented
+        return self.text == other.text
+
+    def __hash__(self) -> int:
+        return hash(self.text)
+
+    @classmethod
+    def parse(cls, text: str) -> Result[Self]:
+        """Validate glob syntax and retain its supplied spelling."""
+        return cls._parse(text, input_text=text)
+
+    @classmethod
+    @unwrap_to_error
+    def _parse(cls, text: str, *, input_text: str) -> Result[Self]:
+        return cls._from_parts(text, _parse_parts(text, input_text=input_text).unwrap(), input_text=input_text)
+
+    @classmethod
+    def _from_parts(cls, text: str, parts: tuple[_GlobPart, ...], *, input_text: str) -> Result[Self]:
+        try:
+            matcher = _compile_parts(parts)
+        except re.error as error:
+            return Err([InvalidGlobPattern(pattern=input_text, reason=str(error)).with_cause(error)])
+        return Ok(cls(text, _parts=parts, _matcher=matcher))
+
+    @property
+    def text(self) -> str:
+        """The spelling supplied to parsing or produced by normalization."""
+        return self._text
+
+    @property
+    def capture_names(self) -> frozenset[str]:
+        """The capture names declared by this pattern."""
+        return frozenset(self._matcher.groupindex)
+
+    @unwrap_to_error
+    def normalize(self) -> Result[Self]:
+        """Normalize a project-relative or root-anchored glob lexically."""
+        if not self.text or self.text.startswith(("/", "~")):
+            return Err([InvalidProjectPath(path=self.text)])
+
+        anchored = self.text if self.text.startswith("@") else "@/" + self.text.rstrip("/")
+        text = normalize_project_path_id(anchored).map_err(lambda _: [InvalidProjectPath(path=self.text)]).unwrap()
+        if text == self.text:
+            return Ok(self)
+
+        parsed_parts = {part.text: part for part in self._parts}
+        parts = tuple(parsed_parts[component] for component in project_path_parts(text))
+        return self._from_parts(text, parts, input_text=self.text)
+
+    def matcher(self, *, include_captures: bool = True) -> re.Pattern[str]:
+        """Return the compiled matcher for these path components.
+
+        Normalize the pattern first when comparing its project-relative form.
+        Disabling captures preserves the accepted paths and omits capture output.
+        """
+        if include_captures:
+            return self._matcher
+        return _compile_parts(self._parts, include_captures=False)
+
+    @unwrap_to_error
+    def match(self, path: ProjectPathId) -> Result[dict[str, str] | None]:
+        """Match a canonical project identifier and return captures on success."""
+        normalized = self.normalize().unwrap()
+        match = normalized.matcher().fullmatch("/".join(project_path_parts(path)))
+        return Ok({name: value or "" for name, value in match.groupdict().items()} if match else None)
+
+
+def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ...]]:  # noqa: CCR001
+    """Parse wildcard tokens without consulting the filesystem."""
+    parts: list[_GlobPart] = []
+    tokens: list[_GlobToken] = []
+    literal = True
+    index = 2 if pattern.startswith("@/") else 0
+    start = index
     while index < len(pattern):
         character = pattern[index]
+        if character == "/":
+            if tokens:
+                parts.append(_GlobPart(pattern[start:index], tuple(tokens), literal))
+                tokens = []
+                literal = True
+            index += 1
+            start = index
+            continue
+
         if character == "[":
             end = index + 1
             if end < len(pattern) and pattern[end] == "!":
@@ -58,67 +149,51 @@ def _compile_glob(pattern: FileGlobPattern) -> Result[tuple[re.Pattern[str], boo
                 # Delegate character-class rules (including escaping and invalid
                 # ranges) to fnmatch, removing its whole-string wrapper.
                 translated = fnmatch.translate(pattern[index : end + 1])
-                regex.append("(?!/)" + translated[4:-3])
+                tokens.append(_GlobToken("(?!/)" + translated[4:-3]))
+                literal = False
                 index = end + 1
                 continue
 
         if character == "{" and pattern[index + 1 : index + 2] == "*":
             end = pattern.find("}", index)
             if end == -1:
-                return Err([InvalidGlobPattern(pattern=pattern, reason="unclosed capture")])
+                return Err([InvalidGlobPattern(pattern=input_text, reason="unclosed capture")])
             token = pattern[index + 1 : end]
             wildcard = "**" if token.startswith("**") else "*"
             name = token[len(wildcard) :]
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is None:
-                return Err([InvalidGlobPattern(pattern=pattern, reason=f"invalid capture name `{name}`")])
+                return Err([InvalidGlobPattern(pattern=input_text, reason=f"invalid capture name `{name}`")])
+            expression = _RECURSIVE_WILDCARD if wildcard == "**" else "[^/]*"
+            tokens.append(_GlobToken(expression, name))
+            literal = False
             index = end + 1
-            if wildcard == "**":
-                recursive = True
-                if pattern[index : index + 1] == "/":
-                    regex.append(f"(?:(?P<{name}>.*)/)?")
-                    index += 1
-                else:
-                    regex.append(f"(?P<{name}>.*)")
-            else:
-                regex.append(f"(?P<{name}>[^/]*)")
             continue
 
         if pattern[index : index + 2] == "**":
-            recursive = True
+            tokens.append(_GlobToken(_RECURSIVE_WILDCARD))
+            literal = False
             index += 2
-            if pattern[index : index + 1] == "/":
-                regex.append("(?:.*/)?")
-                index += 1
-            else:
-                regex.append(".*")
             continue
 
-        regex.append("[^/]*" if character == "*" else "[^/]" if character == "?" else re.escape(character))
+        expression = "[^/]*" if character == "*" else "[^/]" if character == "?" else re.escape(character)
+        tokens.append(_GlobToken(expression))
+        literal = literal and character not in "*?"
         index += 1
 
-    try:
-        return Ok((re.compile("".join(regex), re.DOTALL), recursive))
-    except re.error as error:
-        return Err([InvalidGlobPattern(pattern=pattern, reason=str(error)).with_cause(error)])
+    if tokens:
+        parts.append(_GlobPart(pattern[start:index], tuple(tokens), literal))
+    return Ok(tuple(parts))
 
 
-@unwrap_to_error
-def glob_capture_names(pattern: FileGlobPattern) -> Result[set[str]]:
-    """Validate glob syntax and collect capture names without filesystem access."""
-    compiled, _ = _compile_glob(pattern).unwrap()
-    return Ok(set(compiled.groupindex))
-
-
-@unwrap_to_error
-def match_glob(path: ProjectPathId, pattern: FileGlobPattern, root: Path) -> Result[dict[str, str] | None]:
-    """Match an already normalized identifier, including a missing reference.
-
-    Only the pattern's literal prefix is resolved against the filesystem.
-    Return captured strings (empty for omitted recursive directories), an empty
-    dictionary for a match without captures, or None for a non-match.
-    """
-    project_root = resolve_project_root(root).unwrap()
-    parts = _pattern_parts(pattern, project_root).unwrap()
-    compiled, _ = _compile_glob(FileGlobPattern("/".join(parts))).unwrap()
-    match = compiled.fullmatch("/".join(project_path_parts(path)))
-    return Ok({name: value or "" for name, value in match.groupdict().items()} if match else None)
+def _compile_parts(parts: tuple[_GlobPart, ...], *, include_captures: bool = True) -> re.Pattern[str]:
+    regex: list[str] = []
+    for index, part in enumerate(parts):
+        regex.extend(token.as_regex(include_captures=include_captures) for token in part.tokens)
+        if index + 1 == len(parts):
+            break
+        if part.tokens[-1].expression == _RECURSIVE_WILDCARD:
+            # A recursive wildcard followed by a separator can match zero directories.
+            regex[-1] = f"(?:{regex[-1]}/)?"
+        else:
+            regex.append("/")
+    return re.compile("".join(regex), re.DOTALL)
