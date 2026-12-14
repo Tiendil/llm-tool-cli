@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
-from llm_tool_cli.paths import FileGlobPattern, ProjectPathId, enumerate_files
+from llm_tool_cli.paths import ProjectGlobPattern, ProjectPathId, enumerate_files
 from llm_tool_cli.paths.enumeration import _walk_files
 from llm_tool_cli.paths.errors import FilesUnreadable, InvalidGlobPattern, InvalidProjectPath, PathResolutionFailed
 
@@ -80,11 +80,11 @@ class TestEnumerateFiles:
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-        pattern_value = FileGlobPattern.parse(pattern).unwrap()
+        pattern_value = ProjectGlobPattern.parse(pattern).unwrap()
         expected = [
             "@/" + name
             for name in sorted(names, key=lambda name: Path(name).parts)
-            if pattern_value.match(ProjectPathId("@/" + name)).unwrap() is not None
+            if pattern_value.match(ProjectPathId("@/" + name)) is not None
         ]
 
         assert enumerate_files(tmp_path, pattern).unwrap() == expected

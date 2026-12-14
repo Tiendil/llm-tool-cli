@@ -1,12 +1,13 @@
-"""Lexical project glob normalization, matching, and named captures."""
+"""Filesystem-independent glob patterns and named captures."""
 
 import fnmatch
+import posixpath
 import re
 from typing import NamedTuple, Never, Self
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths.errors import InvalidGlobPattern, InvalidProjectPath
-from llm_tool_cli.paths.normalization import ProjectPathId, normalize_project_path_id, project_path_parts
+from llm_tool_cli.paths.normalization import ProjectPathId, normalize_project_path_id
 
 _RECURSIVE_WILDCARD = ".*"
 
@@ -22,7 +23,6 @@ class _GlobToken(NamedTuple):
 
 
 class _GlobPart(NamedTuple):
-    text: str
     tokens: tuple[_GlobToken, ...]
     literal: bool
 
@@ -31,7 +31,7 @@ class _GlobPart(NamedTuple):
         return any(token.expression == _RECURSIVE_WILDCARD for token in self.tokens)
 
 
-class FileGlobPattern:
+class BaseGlobPattern:
     """An immutable glob with its text and validated syntax."""
 
     __slots__ = ("_text", "_parts", "_matcher")
@@ -46,35 +46,28 @@ class FileGlobPattern:
         object.__setattr__(self, "_matcher", _matcher)
 
     def __setattr__(self, name: str, value: object) -> Never:
-        raise AttributeError("FileGlobPattern is immutable.")
+        raise AttributeError(f"{type(self).__name__} is immutable.")
 
     def __delattr__(self, name: str) -> Never:
-        raise AttributeError("FileGlobPattern is immutable.")
+        raise AttributeError(f"{type(self).__name__} is immutable.")
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, FileGlobPattern):
+        if not isinstance(other, BaseGlobPattern) or type(self) is not type(other):
             return NotImplemented
         return self.text == other.text
 
     def __hash__(self) -> int:
-        return hash(self.text)
-
-    @classmethod
-    def parse(cls, text: str) -> Result[Self]:
-        """Validate glob syntax and retain its supplied spelling."""
-        return cls._parse(text, input_text=text)
+        return hash((type(self), self.text))
 
     @classmethod
     @unwrap_to_error
-    def _parse(cls, text: str, *, input_text: str) -> Result[Self]:
-        return cls._from_parts(text, _parse_parts(text, input_text=input_text).unwrap(), input_text=input_text)
-
-    @classmethod
-    def _from_parts(cls, text: str, parts: tuple[_GlobPart, ...], *, input_text: str) -> Result[Self]:
+    def _from_text(cls, text: str, *, matching_text: str, input_text: str | None = None) -> Result[Self]:
+        original = text if input_text is None else input_text
+        parts = _parse_parts(matching_text, input_text=original).unwrap()
         try:
             matcher = _compile_parts(parts)
         except re.error as error:
-            return Err([InvalidGlobPattern(pattern=input_text, reason=str(error)).with_cause(error)])
+            return Err([InvalidGlobPattern(pattern=original, reason=str(error)).with_cause(error)])
         return Ok(cls(text, _parts=parts, _matcher=matcher))
 
     @property
@@ -87,37 +80,66 @@ class FileGlobPattern:
         """The capture names declared by this pattern."""
         return frozenset(self._matcher.groupindex)
 
-    @unwrap_to_error
-    def normalize(self) -> Result[Self]:
-        """Normalize a project-relative or root-anchored glob lexically."""
-        if not self.text or self.text.startswith(("/", "~")):
-            return Err([InvalidProjectPath(path=self.text)])
-
-        anchored = self.text if self.text.startswith("@") else "@/" + self.text.rstrip("/")
-        text = normalize_project_path_id(anchored).map_err(lambda _: [InvalidProjectPath(path=self.text)]).unwrap()
-        if text == self.text:
-            return Ok(self)
-
-        parsed_parts = {part.text: part for part in self._parts}
-        parts = tuple(parsed_parts[component] for component in project_path_parts(text))
-        return self._from_parts(text, parts, input_text=self.text)
-
     def matcher(self, *, include_captures: bool = True) -> re.Pattern[str]:
-        """Return the compiled matcher for these path components.
+        """Return the compiled matcher for the pattern.
 
-        Normalize the pattern first when comparing its project-relative form.
         Disabling captures preserves the accepted paths and omits capture output.
         """
         if include_captures:
             return self._matcher
         return _compile_parts(self._parts, include_captures=False)
 
+    def _match(self, text: str) -> dict[str, str] | None:
+        match = self._matcher.fullmatch(text)
+        return {name: value or "" for name, value in match.groupdict().items()} if match else None
+
+
+class FileGlobPattern(BaseGlobPattern):
+    """A glob for ordinary path text."""
+
+    __slots__ = ()
+
+    @classmethod
+    def parse(cls, text: str) -> Result[Self]:
+        """Validate glob syntax and retain its supplied spelling."""
+        return cls._from_text(text, matching_text=text)
+
+    def normalize(self) -> Self:
+        """Normalize components lexically using POSIX path rules."""
+        text = posixpath.normpath(self.text)
+        return self if text == self.text else self.parse(text).unwrap()
+
+    def match(self, path: str) -> dict[str, str] | None:
+        """Match the entire path text and return captures on success."""
+        return self._match(path)
+
+
+class ProjectGlobPattern(BaseGlobPattern):
+    """A normalized, root-anchored glob for canonical project identifiers.
+
+    The compiled matcher operates on the relative part of an identifier.
+    """
+
+    __slots__ = ()
+
+    @classmethod
     @unwrap_to_error
-    def match(self, path: ProjectPathId) -> Result[dict[str, str] | None]:
+    def parse(cls, text: str) -> Result[Self]:
+        """Normalize and validate a project-relative or root-anchored glob."""
+        if not text or text.startswith(("/", "~")):
+            return Err([InvalidProjectPath(path=text)])
+
+        anchored = text if text.startswith("@") else "@/" + text.rstrip("/")
+        normalized = normalize_project_path_id(anchored).map_err(lambda _: [InvalidProjectPath(path=text)]).unwrap()
+        return cls._from_normalized(normalized, input_text=text)
+
+    @classmethod
+    def _from_normalized(cls, text: ProjectPathId, *, input_text: str) -> Result[Self]:
+        return cls._from_text(text, matching_text=text.removeprefix("@/"), input_text=input_text)
+
+    def match(self, path: ProjectPathId) -> dict[str, str] | None:
         """Match a canonical project identifier and return captures on success."""
-        normalized = self.normalize().unwrap()
-        match = normalized.matcher().fullmatch("/".join(project_path_parts(path)))
-        return Ok({name: value or "" for name, value in match.groupdict().items()} if match else None)
+        return self._match(path.removeprefix("@/"))
 
 
 def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ...]]:  # noqa: CCR001
@@ -125,17 +147,14 @@ def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ..
     parts: list[_GlobPart] = []
     tokens: list[_GlobToken] = []
     literal = True
-    index = 2 if pattern.startswith("@/") else 0
-    start = index
+    index = 0
     while index < len(pattern):
         character = pattern[index]
         if character == "/":
-            if tokens:
-                parts.append(_GlobPart(pattern[start:index], tuple(tokens), literal))
-                tokens = []
-                literal = True
+            parts.append(_GlobPart(tuple(tokens), literal))
+            tokens = []
+            literal = True
             index += 1
-            start = index
             continue
 
         if character == "[":
@@ -180,8 +199,8 @@ def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ..
         literal = literal and character not in "*?"
         index += 1
 
-    if tokens:
-        parts.append(_GlobPart(pattern[start:index], tuple(tokens), literal))
+    if pattern:
+        parts.append(_GlobPart(tuple(tokens), literal))
     return Ok(tuple(parts))
 
 
@@ -191,7 +210,7 @@ def _compile_parts(parts: tuple[_GlobPart, ...], *, include_captures: bool = Tru
         regex.extend(token.as_regex(include_captures=include_captures) for token in part.tokens)
         if index + 1 == len(parts):
             break
-        if part.tokens[-1].expression == _RECURSIVE_WILDCARD:
+        if part.tokens and part.tokens[-1].expression == _RECURSIVE_WILDCARD:
             # A recursive wildcard followed by a separator can match zero directories.
             regex[-1] = f"(?:{regex[-1]}/)?"
         else:

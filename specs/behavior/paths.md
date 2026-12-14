@@ -190,8 +190,12 @@ It MUST support files, directories, and missing targets without imposing existen
 
 Operations on glob patterns MUST be filesystem-independent.
 
-Glob normalization MUST accept only nonempty project-root-anchored and root-relative patterns.
-It MUST produce a root-anchored pattern by normalizing path components lexically and preserving wildcard and capture syntax in the retained components.
+Ordinary glob parsing MUST support relative and absolute path text and retain its supplied spelling.
+Ordinary glob patterns MUST treat `@` and `~` as literal characters.
+Ordinary glob normalization MUST apply POSIX path rules lexically and preserve wildcard and capture syntax in the retained components.
+
+Project glob parsing MUST accept only nonempty project-root-anchored and root-relative patterns.
+It MUST normalize path components to a canonical root-anchored spelling before validating the retained glob syntax.
 
 Glob matching MUST use `/` as the separator and match case sensitively.
 Within a segment, `*`, `?`, and bracket character classes MUST retain shell-style matching semantics.
@@ -222,8 +226,9 @@ In this comparison, patterns that differ only in capture names or in which wildc
 **Example:** The normalized patterns `@/src/{**package}/{*module}.py` and `@/src/**/*.py` have equal matchers when captures are omitted.
 The pattern `@/src/{*prefix}{*suffix}.py` retains two wildcards restricted to the same segment, so its matcher differs from the matcher for `@/src/**.py`.
 
-Matching MUST accept an already canonical identifier and compare the entire identifier against the lexically normalized pattern.
-It MUST NOT require the referenced target to exist.
+Ordinary glob matching MUST compare the entire path text against the pattern.
+Project glob matching MUST compare the entire canonical project identifier against the normalized project pattern.
+Matching MUST NOT require the referenced target to exist.
 A successful match MUST return capture values, including an empty mapping when the pattern has no captures.
 A non-match MUST be distinguishable from a rejected pattern.
 
@@ -305,7 +310,7 @@ The following operations MUST report rejected paths, including prohibited symbol
 
 - normalization.
 - resolution.
-- glob normalization.
+- project glob parsing.
 - enumeration.
 
 Its `path` field MUST contain the rejected input or, for containment failures, the supplied filesystem path.

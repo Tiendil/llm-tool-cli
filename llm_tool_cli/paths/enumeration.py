@@ -14,12 +14,12 @@ from llm_tool_cli.paths.filesystem import (
     project_path_id_from_resolved,
     resolve_project_root,
 )
-from llm_tool_cli.paths.globs import FileGlobPattern, _compile_parts, _GlobPart
+from llm_tool_cli.paths.globs import ProjectGlobPattern, _compile_parts, _GlobPart
 from llm_tool_cli.paths.normalization import ProjectPathId
 
 
 @unwrap_to_error
-def _project_glob(pattern: str, root: ProjectRootPath, supplied_root: Path) -> Result[FileGlobPattern]:
+def _project_glob(pattern: str, root: ProjectRootPath, supplied_root: Path) -> Result[ProjectGlobPattern]:
     """Interpret the pattern relative to the selected root without inspecting entries."""
     candidate = _project_path_input(pattern, root).unwrap()
     normalized = Path(os.path.normpath(candidate))
@@ -31,8 +31,8 @@ def _project_glob(pattern: str, root: ProjectRootPath, supplied_root: Path) -> R
     if not normalized.is_relative_to(root):
         return Err([InvalidProjectPath(path=str(candidate))])
     relative = normalized.relative_to(root)
-    text = "@/" + "/".join(relative.parts)
-    return FileGlobPattern._parse(text, input_text=pattern)
+    text = ProjectPathId("@/" + "/".join(relative.parts))
+    return ProjectGlobPattern._from_normalized(text, input_text=pattern)
 
 
 def _glob_files(path: Path, parts: tuple[_GlobPart, ...], *, explicit: bool = True) -> Iterator[Path]:  # noqa: CCR001
