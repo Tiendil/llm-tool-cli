@@ -7,7 +7,8 @@ import pytest
 from llm_tool_cli.core import settings
 from llm_tool_cli.core.entities import BaseEntity, ToolName
 from llm_tool_cli.core.errors import ContextValueAlreadySet, ContextValueNotSet
-from llm_tool_cli.core.settings import ConfigFilename, initialize
+from llm_tool_cli.core.result import Ok, Result
+from llm_tool_cli.core.settings import ConfigFilename, ConfigValidator, initialize
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 
 __all__ = ["isolated_settings"]
@@ -17,6 +18,10 @@ pytestmark = pytest.mark.usefixtures("isolated_settings")
 
 class FilenameModel(BaseEntity):
     filename: ConfigFilename
+
+
+def validate_config(config: pydantic.BaseModel) -> Result[None]:
+    return Ok(None)
 
 
 class TestConfigFilename:
@@ -67,10 +72,22 @@ class TestInitialize:
         assert settings.static_config.get().tool_name == "tool"
 
     def test_same_application_settings_are_idempotent(self) -> None:
-        initialize(name=ToolName("tool"), config_filename=ConfigFilename("tool.toml"))
-        initialize(name=ToolName("tool"), config_filename=ConfigFilename("tool.toml"))
+        for _ in range(2):
+            initialize(
+                name=ToolName("tool"), config_filename=ConfigFilename("tool.toml"), config_validator=validate_config
+            )
 
         assert settings.static_config.get().config_filename == "tool.toml"
+        assert settings.static_config.get().config_validator == validate_config
+
+    @pytest.mark.parametrize("replacement", [None, lambda config: Ok(None)])
+    def test_conflicting_validator_preserves_original(self, replacement: ConfigValidator | None) -> None:
+        initialize(name=ToolName("tool"), config_validator=validate_config)
+
+        with pytest.raises(ContextValueAlreadySet):
+            initialize(name=ToolName("tool"), config_validator=replacement)
+
+        assert settings.static_config.get().config_validator == validate_config
 
     @pytest.mark.parametrize("filename", [None, ConfigFilename("other.toml")])
     def test_conflicting_filename_preserves_original(self, filename: ConfigFilename | None) -> None:
@@ -106,6 +123,13 @@ class TestInitialize:
 
 
 class TestStaticConfig:
+    def test_model_dump__excludes_application_validator(self) -> None:
+        value = settings.StaticConfig(tool_name=ToolName("test"), config_validator=validate_config)
+
+        assert value.model_dump(mode="json") == {"tool_name": "test", "config_filename": None}
+        assert settings.StaticConfig.from_json(value.to_json()).config_validator is None
+        assert "config_validator" not in settings.StaticConfig.model_json_schema()["properties"]
+
     @pytest.mark.parametrize("filename", [" tool.toml ", " ", " .. "])
     def test_normalizes_identity_and_preserves_literal_filename(self, filename: str) -> None:
         value = settings.StaticConfig.model_validate({"tool_name": " sample ", "config_filename": filename})

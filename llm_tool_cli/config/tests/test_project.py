@@ -17,7 +17,7 @@ from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.config.tests.fixtures import project_static_settings
 from llm_tool_cli.core.entities import BaseEntity, ToolName
 from llm_tool_cli.core.errors import EnvironmentErrors
-from llm_tool_cli.core.result import Err, Ok, UnwrapError
+from llm_tool_cli.core.result import Err, Ok, Result, UnwrapError
 from llm_tool_cli.core.settings import ConfigFilename, StaticConfig, static_config
 from llm_tool_cli.paths import CacheRootPath, PathInput, ProjectConfigPath
 from llm_tool_cli.paths.errors import InvalidProjectPath
@@ -198,6 +198,63 @@ class TestInitializeProject:
 
 
 class TestLoadProjectConfig:
+    @pytest.mark.parametrize("create", [False, True], ids=["load", "initialize"])
+    @pytest.mark.parametrize("accepted", [False, True], ids=["reject", "accept"])
+    def test_runs_application_validator_once_before_binding(
+        self, tmp_path: Path, mocker: MockerFixture, create: bool, accepted: bool
+    ) -> None:
+        path = ProjectConfigPath(tmp_path / "tool.toml")
+        previous = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "outer.toml"))
+        text = 'count = "5"\n'
+        if create:
+            (tmp_path / "fixtures").mkdir()
+            (tmp_path / "fixtures/starter.toml").write_text(text, encoding="utf-8")
+            mocker.patch("llm_tool_cli.config.files.importlib.resources.files", return_value=tmp_path)
+            scope = initialize_project(
+                ApplicationConfig, package="test", template="starter.toml", cwd=PathInput(tmp_path)
+            )
+        else:
+            path.write_text(text, encoding="utf-8")
+            scope = load_project(ApplicationConfig, cwd=PathInput(tmp_path))
+
+        calls: list[ApplicationConfig] = []
+        first = errors.ValidationFailed(path=path, reason="out of range", scope=("count",))
+        second = InvalidProjectPath(path="@/../outside")
+        failures: EnvironmentErrors = [first, second]
+
+        def validate(config: pydantic.BaseModel) -> Result[None]:
+            assert isinstance(config, ApplicationConfig)
+            assert project_config.get() == previous
+            calls.append(config)
+            return Ok(None) if accepted else Err(failures)
+
+        settings = static_config.get().replace(config_validator=validate)
+        with static_config.scope(settings), project_config.scope(previous):
+            with scope as result:
+                if accepted:
+                    assert result.unwrap() == ApplicationConfig(count=5)
+                    assert project_config.get().config_path == path
+                else:
+                    assert project_config.get() == previous
+                    assert result.unwrap_err() == [first, second]
+            assert project_config.get() == previous
+        assert calls == [ApplicationConfig(count=5)]
+        assert path.read_text(encoding="utf-8") == text
+
+    def test_unexpected_validator_failure_propagates(self, tmp_path: Path) -> None:
+        (tmp_path / "tool.toml").touch()
+        failure = RuntimeError("application validator defect")
+
+        def validate(config: pydantic.BaseModel) -> Result[None]:
+            raise failure
+
+        with static_config.scope(static_config.get().replace(config_validator=validate)):
+            with pytest.raises(RuntimeError) as caught:
+                with load_project(ApplicationConfig, cwd=PathInput(tmp_path)):
+                    pytest.fail("The validator must run before entering the project.")
+        assert caught.value == failure
+        assert not project_config.is_set()
+
     @pytest.mark.parametrize("failure", [None, RuntimeError("body failed"), UnwrapError(error=[])])
     def test_restores_previous_binding_after_success_and_body_failures(
         self, tmp_path: Path, failure: Exception | None
@@ -242,14 +299,20 @@ class TestLoadProjectConfig:
         ],
     )
     def test_loading_failure_preserves_previous_project(
-        self, tmp_path: Path, content: bytes, error_type: type[errors.EnvironmentError]
+        self, tmp_path: Path, mocker: MockerFixture, content: bytes, error_type: type[errors.EnvironmentError]
     ) -> None:
         path = ProjectConfigPath(tmp_path / "tool.toml")
         path.write_bytes(content)
         previous = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "active.toml"))
-        with project_config.scope(previous), _load_project_config(Ok(path), ApplicationConfig) as result:
+        validator = mocker.Mock()
+        with (
+            static_config.scope(static_config.get().replace(config_validator=validator)),
+            project_config.scope(previous),
+            _load_project_config(Ok(path), ApplicationConfig) as result,
+        ):
             assert isinstance(result.unwrap_err()[0], error_type)
             assert project_config.get() == previous
+        validator.assert_not_called()
 
     def test_unexpected_loading_failure_propagates(self, mocker: MockerFixture, tmp_path: Path) -> None:
         failure = RuntimeError("unexpected schema defect")

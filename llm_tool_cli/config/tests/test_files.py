@@ -19,8 +19,10 @@ from llm_tool_cli.config import (
     resolve_config_path,
     resolve_init_config_path,
 )
+from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Result
+from llm_tool_cli.core.settings import ConfigFilename, StaticConfig, static_config
 from llm_tool_cli.paths import PathInput, ProjectConfigPath
 from llm_tool_cli.paths.errors import InvalidProjectPath
 
@@ -596,6 +598,22 @@ class TestReadToml:
 
 
 class TestLoadConfig:
+    def test_skips_application_validator_outside_project_preparation(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        class Config(pydantic.BaseModel):
+            count: int
+
+        path = tmp_path / "custom.toml"
+        path.write_text("count = 3", encoding="utf-8")
+        validator = mocker.Mock()
+        settings = StaticConfig(
+            tool_name=ToolName("test"), config_filename=ConfigFilename(path.name), config_validator=validator
+        )
+        with static_config.scope(settings):
+            assert load_config(path, Config).unwrap() == Config(count=3)
+        validator.assert_not_called()
+
     def test_supplied_model(self, tmp_path: Path) -> None:
         class Config(pydantic.BaseModel):
             count: int

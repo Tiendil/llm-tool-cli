@@ -1,13 +1,19 @@
 """Application settings bound before command-line parsing in the active context."""
 
+from collections.abc import Callable
 from pathlib import PurePath
 from typing import Annotated, NewType
 
 import pydantic
+from pydantic.json_schema import SkipJsonSchema
 
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import BaseEntity, ToolName
 from llm_tool_cli.core.errors import ContextValueAlreadySet
+from llm_tool_cli.core.result import Result
+
+type ConfigValidator = Callable[[pydantic.BaseModel], Result[None]]
+
 
 _ConfigFilename = NewType("_ConfigFilename", str)
 
@@ -26,17 +32,29 @@ ConfigFilename = Annotated[
 
 
 class StaticConfig(BaseEntity):
-    """Application identity available before command-line parsing."""
+    """Application settings available before command-line parsing."""
 
     tool_name: ToolName
     config_filename: ConfigFilename | None = None
+    config_validator: SkipJsonSchema[ConfigValidator | None] = pydantic.Field(default=None, exclude=True)
 
 
 static_config = ContextValue[StaticConfig]("static_config")
 
 
-def initialize(*, name: ToolName, config_filename: ConfigFilename | None = None) -> None:
-    value = StaticConfig(tool_name=name, config_filename=config_filename)
+def initialize(
+    *,
+    name: ToolName,
+    config_filename: ConfigFilename | None = None,
+    config_validator: ConfigValidator | None = None,
+) -> None:
+    """Set application identity and project configuration options before parsing commands.
+
+    Project scopes call the optional validator after schema validation and
+    before activating the project. Validators that require a specific model
+    should check its type before accessing application-specific fields.
+    """
+    value = StaticConfig(tool_name=name, config_filename=config_filename, config_validator=config_validator)
     if static_config.is_set():
         current = static_config.get()
 

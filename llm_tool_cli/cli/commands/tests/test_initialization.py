@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
+from typing import ClassVar
 
 import pydantic
 import pytest
@@ -16,17 +17,29 @@ from llm_tool_cli.config import errors as config_errors
 from llm_tool_cli.config.project import project_config
 from llm_tool_cli.config.runtime import runtime_config
 from llm_tool_cli.config.tests.fixtures import project_static_settings
+from llm_tool_cli.core.entities import ExitCode, ToolName
+from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err, Ok, Result
+from llm_tool_cli.core.settings import ConfigFilename, initialize
+from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter, output
 from llm_tool_cli.paths import PathInput, ProjectConfigPath
 from llm_tool_cli.protocol.tests.helpers import cell_payloads
 
-__all__ = ["project_static_settings"]
+__all__ = ["isolated_settings", "project_static_settings"]
 
 pytestmark = pytest.mark.usefixtures("project_static_settings")
 
 
 class ApplicationConfig(pydantic.BaseModel):
+    count: int
+
+
+class CountLimitExceeded(EnvironmentError):
+    cli_exit_code: ClassVar[ExitCode] = ExitCode.configuration_error
+    code: str = "count_limit_exceeded"
+    message: str = "Count {error.count} exceeds the limit."
+    ways_to_fix: list[str] = ["Reduce the count.", "Raise the limit."]
     count: int
 
 
@@ -224,6 +237,34 @@ class TestRegisterInitCommand:
         assert record["code"] == code
         assert (tmp_path / "tool.toml").read_text(encoding="utf-8") == text
         assert not result.stderr
+        assert not project_config.is_set()
+
+    @pytest.mark.usefixtures("isolated_settings")
+    def test_application_validator_failure_keeps_starter_and_reports_guidance(
+        self, init_app: typer.Typer, tmp_path: Path
+    ) -> None:
+        def validate(config: pydantic.BaseModel) -> Result[None]:
+            assert isinstance(config, ApplicationConfig)
+            return Err([CountLimitExceeded(count=config.count, scope=("items",))])
+
+        initialize(name=ToolName("test"), config_filename=ConfigFilename("tool.toml"), config_validator=validate)
+
+        result = CliRunner().invoke(init_app, ["-p", "automation", "init"])
+
+        assert result.exit_code == ExitCode.configuration_error
+        assert not result.stderr
+        assert (tmp_path / "tool.toml").read_text(encoding="utf-8") == "count = 5\n"
+        assert cell_payloads([json.loads(result.stdout)]) == [
+            {
+                "type": "error",
+                "code": CountLimitExceeded(count=5).code,
+                "count": 5,
+                "content": (
+                    "Count 5 exceeds the limit.\nScope: items\n\nWays to fix:\n\n"
+                    "- Reduce the count.\n- Raise the limit."
+                ),
+            }
+        ]
         assert not project_config.is_set()
 
     def test_existing_file_is_preserved(self, init_app: typer.Typer, tmp_path: Path) -> None:

@@ -83,5 +83,11 @@ def _load_project_config[T: pydantic.BaseModel](
     if loaded.is_err():
         yield loaded
         return
+    validator = settings.static_config.get().config_validator
+    if validator is not None:
+        validation = validator(loaded.unwrap())
+        if validation.is_err():
+            yield Err(validation.unwrap_err())
+            return
     with project_config.scope(ProjectConfig(config_path=path)):
         yield loaded
