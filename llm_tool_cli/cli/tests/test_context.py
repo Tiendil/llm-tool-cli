@@ -1,6 +1,7 @@
 import io
 import json
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import typer
@@ -11,23 +12,68 @@ from typer.testing import CliRunner
 from llm_tool_cli.cli.application import create_app
 from llm_tool_cli.cli.context import CommandContext, command_context
 from llm_tool_cli.cli.errors import InvalidArguments
+from llm_tool_cli.config import BaseConfig, load_project
 from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
-from llm_tool_cli.core.entities import ToolName
+from llm_tool_cli.core.entities import ExitCode, ToolName
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, UnwrapError
-from llm_tool_cli.core.settings import initialize
+from llm_tool_cli.core.settings import ConfigFilename, initialize
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter
 from llm_tool_cli.output import output as active_output
 from llm_tool_cli.output.tests.helpers import CollectingEmitter
-from llm_tool_cli.paths import CacheRootPath, ProjectConfigPath
+from llm_tool_cli.paths import CacheRootPath, PathInput, ProjectConfigPath
 from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.protocol.cell_shortcuts import info, operation_succeeded
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.warning import WarningCell
 
 __all__ = ["isolated_settings"]
+
+
+@pytest.mark.usefixtures("isolated_settings")
+class TestMigrationCommand:
+    @pytest.mark.parametrize("protocol", list(Protocol))
+    @pytest.mark.parametrize(
+        ("text", "expect_command"),
+        [
+            ("", True),
+            ("version = 1", True),
+            ("version = 3", True),
+            ("version = true", False),
+            ("version = 2\nextra = 1", False),
+        ],
+    )
+    def test_command_scope_renders_only_applicable_migration_guidance(
+        self, tmp_path: Path, protocol: Protocol, text: str, expect_command: bool
+    ) -> None:
+        initialize(name=ToolName("sample-tool"), config_filename=ConfigFilename("tool.toml"))
+        (tmp_path / "tool.toml").write_text(text, encoding="utf-8")
+        app = create_app(help="Inspect a test project.")
+
+        @app.command()
+        def show(context: typer.Context) -> None:
+            with command_context(context):
+                context.with_resource(load_project(BaseConfig[Literal[2]], cwd=PathInput(tmp_path))).unwrap()
+
+        result = CliRunner().invoke(app, ["-p", protocol.value, "show"])
+
+        assert result.exit_code == ExitCode.configuration_error
+        assert not result.stderr
+        assert not project_config.is_set()
+        if protocol == Protocol.automation:
+            record = json.loads(result.stdout)
+            assert "skill migrations" not in record["reason"]
+            content = record["content"]
+        else:
+            content = result.stdout
+        if expect_command:
+            assert content.count("sample-tool skill migrations") == 1
+            if text:
+                assert "upgrade" in content
+        else:
+            assert "skill migrations" not in content
 
 
 @pytest.mark.usefixtures("isolated_settings")

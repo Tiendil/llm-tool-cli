@@ -238,7 +238,7 @@ Session-directory fields MUST reuse validation provided by the shared relative p
 Applications MUST own:
 
 - schemas.
-- supported versions.
+- the single configuration version supported by each schema.
 - selected fields.
 - defaults.
 

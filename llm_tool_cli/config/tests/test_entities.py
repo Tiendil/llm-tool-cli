@@ -4,11 +4,23 @@ from typing import Literal
 import pydantic
 import pytest
 
-from llm_tool_cli.config import BaseConfig
+from llm_tool_cli.config import BaseConfig, errors
 from llm_tool_cli.config.fields import ConfigVersion, SessionDir
 
 
 class TestBaseConfig:
+    def test_rejects_multiple_supported_versions(self) -> None:
+        with pytest.raises(errors.InvalidVersionDeclaration):
+
+            class Config(BaseConfig[Literal[2, 4]]):
+                pass
+
+    def test_model_validate__rejects_replacing_the_shared_field_with_int(self) -> None:
+        config = pydantic.create_model("Config", __base__=BaseConfig[Literal[2]], version=(int, ...))
+
+        with pytest.raises(errors.InvalidVersionDeclaration):
+            config.model_validate({"version": 2})
+
     def test_model_validate__uses_specialized_versions(self) -> None:
         version_two = BaseConfig[Literal[2]]
         version_three = BaseConfig[Literal[3]]

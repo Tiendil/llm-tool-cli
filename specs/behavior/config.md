@@ -22,17 +22,24 @@ Selection/loading MUST be deterministic for the same inputs, cwd, and filesystem
 ## Shared root fields
 
 Applications MUST be able to reuse version and session-directory fields independently.
-Applications MUST own the version constraint and the session-directory default.
+Applications MUST own the supported configuration version and the session-directory default.
 The library MUST NOT prescribe versions/defaults.
 Shared field failures during file loading MUST use existing schema-validation diagnostics.
 
 ### Version
 
-Version validation MUST inspect original inputs, reject non-integers without coercion (including booleans, floats, and strings), and identify received values in integer-required diagnostics.
-Unsupported literal-version diagnostics MUST identify received/supported values; other schema failures MUST retain details.
+Each schema using shared version validation MUST declare its supported version as a single integer literal.
+The shared configuration base MUST validate the required root `version` before other fields.
 
-The shared configuration base MUST require an explicit root `version` and enforce the application's version constraint.
-The base MUST reject a missing or invalid version before validating the remaining fields.
+Version validation MUST inspect original inputs, reject non-integers without coercion (including booleans, floats, and strings), and identify received values in integer-required diagnostics.
+The version check MUST reject every integer other than the declared version.
+Unsupported version diagnostics MUST identify the received and supported versions.
+Other schema failures MUST retain their details.
+
+Version diagnostics MUST provide corrective guidance.
+For a missing version, the diagnostic MUST direct users to identify the configuration format.
+For an unsupported version, the diagnostic MUST explain when to migrate an older configuration and when to upgrade the tool for a newer one.
+Both diagnostics MUST reference the application's `skill migrations` command defined in `specs/behavior/cli.md`.
 
 ### Session directory
 
@@ -75,6 +82,9 @@ Reading MUST use the supplied path without discovery/resolution, accept UTF-8 TO
 Schema loading MUST apply the supplied schema/defaults.
 Callers MUST own schema composition/semantics, preserving reused shared validation.
 Read failures MUST propagate unchanged; expected schema failures MUST become validation diagnostics; unexpected failures MUST remain exceptions.
+
+Schema validators MAY supply a specialized diagnostic for a single validation failure.
+When multiple checks fail, the loader MUST report all failures in one standard validation diagnostic.
 
 ## Configuration creation
 

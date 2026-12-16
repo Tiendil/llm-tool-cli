@@ -121,8 +121,13 @@ See the [context architecture](specs/architecture/modules_layout.md#core-and-con
 
 ## Reusable configuration elements
 
-Define your application's configuration schema by subclassing `BaseConfig` with the supported versions as its type parameter.
-The base checks the required `version` first using the reusable `ConfigVersion` field, which reports non-integer and unsupported versions.
+Declare one supported version per schema, for example `BaseConfig[Literal[1]]`.
+`BaseConfig` validates the required `version` first.
+For a standalone or overridden field, use `version: ConfigVersion[Literal[1]]`.
+
+Version errors suggest fixes and explain when to run `<tool> skill migrations`.
+Register `migrations` as a skill and package `fixtures/migrations.md` with your tool.
+To customize a [configuration diagnostic](specs/behavior/config.md#configuration-loading), raise a `ConfigValidationError` subclass in a Pydantic validator.
 
 Combine application-specific settings with independently reusable fields and configuration blocks.
 

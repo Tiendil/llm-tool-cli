@@ -2,12 +2,14 @@ import contextlib
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Literal
 
 import pydantic
 import pytest
 from pytest_mock import MockerFixture
 
 from llm_tool_cli.config import (
+    BaseConfig,
     create_config,
     create_config_from_template,
     errors,
@@ -19,8 +21,9 @@ from llm_tool_cli.config import (
     resolve_config_path,
     resolve_init_config_path,
 )
-from llm_tool_cli.core.entities import ToolName
-from llm_tool_cli.core.errors import EnvironmentErrors
+from llm_tool_cli.config.fields import ConfigVersion
+from llm_tool_cli.core.entities import ExitCode, ToolName
+from llm_tool_cli.core.errors import DiagnosticValueError, EnvironmentError, EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Result
 from llm_tool_cli.core.settings import ConfigFilename, StaticConfig, static_config
 from llm_tool_cli.paths import PathInput, ProjectConfigPath
@@ -597,7 +600,168 @@ class TestReadToml:
             read_toml(path)
 
 
+class TestValidationError:
+    @pytest.mark.parametrize("extra_failure", [False, True])
+    def test_nested_validator_customizes_a_single_failure(self, tmp_path: Path, extra_failure: bool) -> None:
+        class ReservedName(errors.ValidationFailed):
+            ways_to_fix: list[str] = ["Choose a different name."]
+
+        class ReservedNameError(errors.ConfigValidationError):
+            def make_error(self, path: Path, cause: pydantic.ValidationError) -> errors.ValidationFailed:
+                return ReservedName(path=path, reason=str(cause))
+
+        class Project(pydantic.BaseModel):
+            name: str
+            count: int = 0
+
+            @pydantic.field_validator("name")
+            @classmethod
+            def reject_reserved_name(cls, name: str) -> str:
+                if name == "default":
+                    raise ReservedNameError("The name is reserved.")
+                return name
+
+        class Config(pydantic.BaseModel):
+            project: Project
+
+        path = tmp_path / "custom.toml"
+        text = '[project]\nname = "default"'
+        if extra_failure:
+            text += '\ncount = "invalid"'
+        path.write_text(text, encoding="utf-8")
+
+        with error_scope("input", environment=True):
+            (failure,) = load_config(path, Config).unwrap_err()
+
+        assert isinstance(failure, errors.ValidationFailed)
+        assert failure.path == path
+        assert failure.scope == ("input",)
+        assert isinstance(failure.cause, pydantic.ValidationError)
+        assert failure.reason == str(failure.cause)
+        copied = failure.replace()
+        assert isinstance(copied.cause, pydantic.ValidationError)
+        assert str(copied.cause) == failure.reason
+        assert copied.as_record() == failure.as_record()
+        if extra_failure:
+            assert not isinstance(failure, ReservedName)
+            assert not failure.ways_to_fix
+            assert failure.cause.error_count() == 2
+        else:
+            assert isinstance(failure, ReservedName)
+            assert isinstance(failure.cause.errors()[0]["ctx"]["error"], DiagnosticValueError)
+            assert failure.ways_to_fix == ["Choose a different name."]
+
+    def test_skips_diagnostic_factories_for_other_contexts(self, tmp_path: Path) -> None:
+        class RowError(DiagnosticValueError[int, EnvironmentError]):
+            def make_error(self, row: int, cause: pydantic.ValidationError) -> EnvironmentError:
+                pytest.fail("Configuration loading cannot supply a row number.")
+
+        class Config(pydantic.BaseModel):
+            count: int
+
+            @pydantic.field_validator("count")
+            @classmethod
+            def check_count(cls, value: int) -> int:
+                if value < 0:
+                    raise RowError("Negative count.")
+                return value
+
+        path = tmp_path / "custom.toml"
+        path.write_text("count = -1", encoding="utf-8")
+
+        (failure,) = load_config(path, Config).unwrap_err()
+
+        assert isinstance(failure, errors.ValidationFailed)
+        assert isinstance(failure.cause, pydantic.ValidationError)
+        assert isinstance(failure.cause.errors()[0]["ctx"]["error"], RowError)
+        assert failure.as_record() == errors.ValidationFailed(path=path, reason=str(failure.cause)).as_record()
+        assert not failure.ways_to_fix
+
+    @pytest.mark.parametrize(
+        ("text", "error_type"),
+        [
+            ("", errors.MissingVersion),
+            ("version = 1", errors.UnsupportedVersion),
+            ("version = 3", errors.UnsupportedVersion),
+            ("version = true", errors.InvalidVersionType),
+            ('version = "1"', errors.InvalidVersionType),
+            ("version = 1.0", errors.InvalidVersionType),
+        ],
+    )
+    def test_version_failure_preserves_schema_diagnostics_without_settings(
+        self, tmp_path: Path, text: str, error_type: type[errors.ValidationFailed]
+    ) -> None:
+        path = tmp_path / "custom.toml"
+        path.write_text(text, encoding="utf-8")
+
+        with error_scope("input", environment=True):
+            (failure,) = load_config(path, BaseConfig[Literal[2]]).unwrap_err()
+
+        assert isinstance(failure, errors.ValidationFailed)
+        assert failure.__class__ == error_type
+        assert isinstance(failure.cause, pydantic.ValidationError)
+        assert failure.cli_exit_code == ExitCode.configuration_error
+        original = errors.ValidationFailed(path=path, reason=str(failure.cause), scope=("input",))
+        assert failure.as_record() == original.as_record()
+        assert path.read_text(encoding="utf-8") == text
+        advice = " ".join(failure.ways_to_fix)
+        if isinstance(failure, errors.InvalidVersionType):
+            assert "integer" in advice
+            assert "skill migrations" not in advice
+        else:
+            assert advice.count("`skill migrations`") == 1
+        if isinstance(failure, errors.MissingVersion):
+            assert "format" in advice
+        if isinstance(failure, errors.UnsupportedVersion):
+            hints = [hint.lower() for hint in failure.ways_to_fix]
+            assert len(hints) == 2
+            assert any("older" in hint and "skill migrations" in hint for hint in hints)
+            assert any("newer" in hint and "upgrade" in hint for hint in hints)
+
+        copied = failure.replace()
+        assert isinstance(copied.cause, pydantic.ValidationError)
+        assert str(copied.cause) == failure.reason
+        assert copied.as_record() == original.as_record()
+
+    @pytest.mark.parametrize(
+        "text",
+        ["", "version = 1", "version = 2\n[child]\nversion = 1", "version = 2\n[child]"],
+        ids=["both-missing", "multiple", "nested-older", "nested-missing"],
+    )
+    def test_unrelated_schema_failures_keep_generic_diagnostics(self, tmp_path: Path, text: str) -> None:
+        class Config(pydantic.BaseModel):
+            version: ConfigVersion[Literal[2]]
+            child: BaseConfig[Literal[2]]
+
+        path = tmp_path / "custom.toml"
+        path.write_text(text, encoding="utf-8")
+
+        (failure,) = load_config(path, Config).unwrap_err()
+
+        assert isinstance(failure, errors.ValidationFailed)
+        assert not failure.ways_to_fix
+
+    @pytest.mark.parametrize("text", ["[version]", "[version]\nversion = 1"])
+    def test_nested_config_named_version_keeps_generic_diagnostics(self, tmp_path: Path, text: str) -> None:
+        class Wrapper(pydantic.BaseModel):
+            version: BaseConfig[Literal[2]]
+
+        path = tmp_path / "custom.toml"
+        path.write_text(text, encoding="utf-8")
+
+        (failure,) = load_config(path, Wrapper).unwrap_err()
+
+        assert isinstance(failure, errors.ValidationFailed)
+        assert not failure.ways_to_fix
+
+
 class TestLoadConfig:
+    def test_supported_version(self, tmp_path: Path) -> None:
+        path = tmp_path / "custom.toml"
+        path.write_text("version = 2", encoding="utf-8")
+
+        assert load_config(path, BaseConfig[Literal[2]]).unwrap().version == 2
+
     def test_skips_application_validator_outside_project_preparation(
         self, tmp_path: Path, mocker: MockerFixture
     ) -> None:

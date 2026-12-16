@@ -114,6 +114,7 @@ The effective protocol MUST be available to the caller before execution.
 ## Skill command
 
 `skill [DOCUMENT]` MUST use consumer choices/resources, including `usage` as the omitted-argument default.
+Applications using shared configuration version validation MUST provide `skill migrations` with instructions for identifying and migrating older configuration formats.
 Document retrieval MUST follow `specs/behavior/skills.md`.
 Validation/help/completion MUST share exact case-sensitive choices.
 Unknown names MUST fail through the framework with exit `2` before loading.

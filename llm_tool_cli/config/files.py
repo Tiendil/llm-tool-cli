@@ -4,7 +4,7 @@ from pathlib import Path
 import pydantic
 import tomli
 
-from llm_tool_cli.config import errors
+from llm_tool_cli.config import errors, fields
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import PathInput, ProjectConfigPath, ProjectRootPath, resolve_inside_project
 
@@ -109,13 +109,31 @@ def load_config[T: pydantic.BaseModel](path: Path, config_class: type[T]) -> Res
     The model owns its schema, defaults, and validation rules. Read failures
     propagate as documented by ``read_toml``; Pydantic validation failures return
     ``Err([ValidationFailed(...)])`` with diagnostic text and the original exception cause.
+    If the version is missing, the diagnostic points to ``skill migrations`` to identify the file format.
+    For unsupported versions, it explains when to migrate the file or upgrade the tool.
     Unexpected model failures propagate unchanged.
     """
     raw = read_toml(path).unwrap()
+    # Pydantic can skip the field validator when the file omits the version.
+    missing_version = "version" not in raw and fields._has_version_field(config_class)
     try:
         return Ok(config_class.model_validate(raw))
     except pydantic.ValidationError as exc:
-        return Err([errors.ValidationFailed(path=path, reason=str(exc)).with_cause(exc)])
+        return Err([_validation_error(path, exc, missing_version=missing_version).with_cause(exc)])
+
+
+def _validation_error(
+    path: Path, cause: pydantic.ValidationError, *, missing_version: bool
+) -> errors.ValidationFailed:
+    if cause.error_count() == 1:
+        (detail,) = cause.errors()
+        failure = detail.get("ctx", {}).get("error")
+        if isinstance(failure, errors.ConfigValidationError):
+            return failure.make_error(path, cause)
+
+        if missing_version and detail["type"] == "missing" and detail["loc"] == ("version",):
+            return errors.MissingVersion(path=path, reason=str(cause))
+    return errors.ValidationFailed(path=path, reason=str(cause))
 
 
 def create_config(path: ProjectConfigPath, text: str) -> Result[None]:

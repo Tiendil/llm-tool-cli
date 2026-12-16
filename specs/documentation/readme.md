@@ -112,7 +112,7 @@ It MUST briefly describe:
 - session-directory path validation.
 - optional external journal forwarding, disabled by default.
 
-It MUST clarify that applications choose which elements to adopt and own their supported versions, defaults, and session storage.
+It MUST clarify that applications choose which elements to adopt and own the supported configuration version, defaults, and session storage.
 It MUST include a compact schema example combining shared elements with a custom setting and link to the configuration contract for details.
 
 ### Quick start

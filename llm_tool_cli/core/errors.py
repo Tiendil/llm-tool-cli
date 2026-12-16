@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
@@ -108,6 +109,14 @@ class EnvironmentError(BaseEntity):
 
 
 EnvironmentErrors = list[EnvironmentError]
+
+
+class DiagnosticValueError[Context, Diagnostic: EnvironmentError](ValueError, ABC):
+    """A Pydantic validator failure that can build a diagnostic with context from its caller."""
+
+    @abstractmethod
+    def make_error(self, context: Context, cause: pydantic.ValidationError, /) -> Diagnostic:
+        """Build the diagnostic from the caller's context and the original validation failure."""
 
 
 def exit_code_for_errors(errors: EnvironmentErrors) -> ExitCode:

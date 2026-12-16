@@ -35,11 +35,11 @@ The index MUST be kept complete and accurate when specifications are added, remo
 - `specs/architecture/modules_layout.md` — Ownership boundaries within the library and between the library and its consumers.
 - `specs/architecture/python.md` — Python implementation conventions.
 - `specs/architecture/entities.md` — Conventions for modeling project data.
-- `specs/architecture/errors.md` — Conventions for representing and propagating diagnostics.
+- `specs/architecture/errors.md` — Conventions for constructing, translating, and propagating diagnostics.
 - `specs/architecture/tests.md` — Requirements for verifying project behavior.
 - `specs/behavior/cli.md` — Contracts for reusable command-line application support.
 - `specs/behavior/cache.md` — The shared disposable cache contract.
-- `specs/behavior/config.md` — Contracts for reusable configuration support.
+- `specs/behavior/config.md` — Contracts for reusable configuration support and diagnostics.
 - `specs/behavior/protocol.md` — The shared output protocol contract.
 - `specs/behavior/paths.md` — The shared contract for interpreting project paths.
 - `specs/behavior/skills.md` — The contract for loading packaged skill documentation.
