@@ -1,299 +1,84 @@
-version = 1
+version = 2
 
-#############################
-# Relation: tested_by / tests
-#############################
+[filesets]
+python_files = "@/llm_tool_cli/**/*.py"
+test_files = "@/llm_tool_cli/**/tests/**/*.py"
+production_python = "python_files - test_files"
+cli_python = "@/llm_tool_cli/cli/**/*.py"
+config_python = "@/llm_tool_cli/config/**/*.py"
+paths_python = "@/llm_tool_cli/paths/**/*.py"
+protocol_python = "@/llm_tool_cli/protocol/**/*.py | @/llm_tool_cli/output/**/*.py"
+skills_python = "@/llm_tool_cli/skills/**/*.py"
+cache_python = "@/llm_tool_cli/tool_cache/**/*.py"
 
-[[relations]]
-id = "tested_by"
+readme = "@/README.md"
+changelog = "@/CHANGELOG.md"
+changelog_files = "changelog | @/changes/*.md"
+module_layout_metadata = "@/AGENTS.md | @/depmesh.toml | @/tach.toml"
+
+specifications = "@/specs/**/*.md"
+architecture_specs = "@/specs/architecture/*.md"
+behavior_specs = "@/specs/behavior/**/*.md"
+spec_index = "@/specs/intro.md"
+dictionary = "@/specs/dictionary.md"
+dictionary_users = "specifications | python_files | module_layout_metadata | readme | changelog"
+
+"spec.meta.general" = "@/specs/meta/general.md"
+"spec.meta.behavior" = "@/specs/meta/behavior.md"
+"spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
+"spec.behavior.cli" = "@/specs/behavior/cli.md"
+"spec.behavior.config" = "@/specs/behavior/config.md"
+"spec.behavior.paths" = "@/specs/behavior/paths.md"
+"spec.behavior.protocol" = "@/specs/behavior/protocol.md"
+"spec.behavior.skills" = "@/specs/behavior/skills.md"
+"spec.behavior.cache" = "@/specs/behavior/cache.md"
+"spec.documentation.changelog" = "@/specs/documentation/changelog.md"
+"spec.documentation.readme" = "@/specs/documentation/readme.md"
+
+# test_init.py verifies the package initializer, including at the package root.
+[filesets.package_tests]
+files = "@/llm_tool_cli/{**package_path}/tests/test_init.py"
+properties = { named_for = "@/llm_tool_cli/{package_path?}/__init__.py" }
+
+[filesets.module_tests]
+files = "@/llm_tool_cli/{**package_path}/tests/test_{*module}.py - package_tests"
+properties = { named_for = "@/llm_tool_cli/{package_path?}/{module}.py" }
+
+[relations.tested_by]
+reverse_id = "tests"
 description = "Tests that verify the artifact."
+reverse_description = "Artifacts verified by the test."
+rules = ["production_python[identity=$P] => test_files & *[named_for=$P]"]
 
-[[relations]]
-id = "tests"
-description = "Artifacts verified by the test."
-
-# Empty packages need no placeholder tests; these rules discover tests as they are added.
-[[rules]]
-relation = "tested_by"
-input = { type = "all", items = [
-  { type = "glob", pattern = "@/llm_tool_cli/{**package_path}/__init__.py" },
-  { type = "not", item = { type = "glob", pattern = "@/llm_tool_cli/**/tests/**/*.py" } },
-] }
-output = { type = "files", pattern = "@/llm_tool_cli/{package_path}/tests/test_init.py" }
-
-[[rules]]
-relation = "tested_by"
-input = { type = "all", items = [
-  { type = "glob", pattern = "@/llm_tool_cli/{**package_path}/{*module}.py" },
-  { type = "not", item = { type = "glob", pattern = "@/llm_tool_cli/**/__init__.py" } },
-  { type = "not", item = { type = "glob", pattern = "@/llm_tool_cli/**/tests/**/*.py" } },
-] }
-output = { type = "files", pattern = "@/llm_tool_cli/{package_path}/tests/test_{module}.py" }
-
-[[rules]]
-relation = "tests"
-input = { type = "glob", pattern = "@/llm_tool_cli/{**package_path}/tests/test_init.py" }
-output = { type = "list", artifacts = ["@/llm_tool_cli/{package_path}/__init__.py"] }
-
-[[rules]]
-relation = "tests"
-input = { type = "all", items = [
-  { type = "glob", pattern = "@/llm_tool_cli/{**package_path}/tests/test_{*module}.py" },
-  { type = "not", item = { type = "glob", pattern = "@/llm_tool_cli/**/tests/test_init.py" } },
-] }
-output = { type = "list", artifacts = ["@/llm_tool_cli/{package_path}/{module}.py"] }
-
-#################################
-# Relation: imports / imported_by
-#################################
-
-[[relations]]
-id = "imports"
-description = "Python files imported by the artifact."
-
-[[relations]]
-id = "imported_by"
-description = "Python files that import the artifact."
-
-# The helper runs Tach in the same development environment as Depmesh.
-[[rules]]
-relation = "imports"
-input = { type = "glob", pattern = "@/llm_tool_cli/{**module_path}.py" }
-output = {
-  type = "command",
-  command = "python ./bin/depmesh/tach_map_query.py --direction dependencies --artifact ./llm_tool_cli/{module_path}.py",
-}
-
-[[rules]]
-relation = "imported_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/{**module_path}.py" }
-output = {
-  type = "command",
-  command = "python ./bin/depmesh/tach_map_query.py --direction dependents --artifact ./llm_tool_cli/{module_path}.py",
-}
-
-################################
-# Relation: governed_by / governs
-################################
-
-[[relations]]
-id = "governed_by"
-description = "Specifications that apply to the artifact."
-
-[[relations]]
-id = "governs"
+[relations.governs]
+reverse_id = "governed_by"
 description = "Artifacts governed by the specification."
+reverse_description = "Specifications that apply to the artifact."
+rules = [
+  # The general rules also govern their own specification.
+  "spec.meta.general => specifications",
+  "spec.meta.behavior => behavior_specs",
+  "architecture_specs => python_files",
+  "spec.architecture.modules_layout => module_layout_metadata",
+  "spec.behavior.cli => cli_python",
+  "spec.behavior.config => config_python",
+  "spec.behavior.paths => paths_python",
+  "spec.behavior.protocol => protocol_python",
+  "spec.behavior.skills => skills_python",
+  "spec.behavior.cache => cache_python",
+  "spec.documentation.changelog => changelog_files",
+  "spec.documentation.readme => readme",
+]
 
-# General specification requirements govern all specs, including themselves.
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/specs/**/*.md" }
-output = { type = "list", artifacts = ["@/specs/meta/general.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/meta/general.md"] }
-output = { type = "files", pattern = "@/specs/**/*.md" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/specs/behavior/**/*.md" }
-output = { type = "list", artifacts = ["@/specs/meta/behavior.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/meta/behavior.md"] }
-output = { type = "files", pattern = "@/specs/behavior/**/*.md" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/**/*.py" }
-output = { type = "files", pattern = "@/specs/architecture/*.md" }
-
-[[rules]]
-relation = "governs"
-input = { type = "glob", pattern = "@/specs/architecture/*.md" }
-output = { type = "files", pattern = "@/llm_tool_cli/**/*.py" }
-
-# Dependency discovery and boundary checks reflect the module ownership rules.
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/config/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/config.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/config.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/config/**/*.py" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/cli/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/cli.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/cli.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/cli/**/*.py" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/skills/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/skills.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/skills.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/skills/**/*.py" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/protocol/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/protocol.md"] }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/output/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/protocol.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/protocol.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/output/**/*.py" }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/protocol.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/protocol/**/*.py" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/paths/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/paths.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/paths.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/paths/**/*.py" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "glob", pattern = "@/llm_tool_cli/tool_cache/**/*.py" }
-output = { type = "list", artifacts = ["@/specs/behavior/cache.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/behavior/cache.md"] }
-output = { type = "files", pattern = "@/llm_tool_cli/tool_cache/**/*.py" }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "one_of", artifacts = [
-  "@/AGENTS.md",
-  "@/tach.toml",
-  "@/depmesh.toml",
-  "@/bin/depmesh/tach_map_query.py",
-] }
-output = { type = "list", artifacts = ["@/specs/architecture/modules_layout.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/architecture/modules_layout.md"] }
-output = { type = "list", artifacts = [
-  "@/AGENTS.md",
-  "@/tach.toml",
-  "@/depmesh.toml",
-  "@/bin/depmesh/tach_map_query.py",
-] }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "one_of", artifacts = ["@/README.md"] }
-output = { type = "list", artifacts = ["@/specs/documentation/readme.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/documentation/readme.md"] }
-output = { type = "list", artifacts = ["@/README.md"] }
-
-[[rules]]
-relation = "governed_by"
-input = { type = "any", items = [
-  { type = "one_of", artifacts = ["@/CHANGELOG.md"] },
-  { type = "glob", pattern = "@/changes/*.md" },
-] }
-output = { type = "list", artifacts = ["@/specs/documentation/changelog.md"] }
-
-[[rules]]
-relation = "governs"
-input = { type = "one_of", artifacts = ["@/specs/documentation/changelog.md"] }
-output = { type = "union", items = [
-  { type = "list", artifacts = ["@/CHANGELOG.md"] },
-  { type = "files", pattern = "@/changes/*.md" },
-] }
-
-###############################################
-# Relation: terms_defined_by / defines_terms_for
-###############################################
-
-[[relations]]
-id = "terms_defined_by"
-description = "Dictionaries that define terms used by the artifact."
-
-[[relations]]
-id = "defines_terms_for"
+# The dictionary and index include themselves through specifications.
+[relations.defines_terms_for]
+reverse_id = "terms_defined_by"
 description = "Artifacts that use terms from the dictionary."
+reverse_description = "Dictionaries that define terms used by the artifact."
+rules = ["dictionary => dictionary_users"]
 
-[[rules]]
-relation = "terms_defined_by"
-input = { type = "any", items = [
-  { type = "glob", pattern = "@/specs/**/*.md" },
-  { type = "glob", pattern = "@/llm_tool_cli/**/*.py" },
-  { type = "one_of", artifacts = [
-    "@/AGENTS.md",
-    "@/CHANGELOG.md",
-    "@/README.md",
-    "@/depmesh.toml",
-    "@/tach.toml",
-    "@/bin/depmesh/tach_map_query.py",
-  ] },
-] }
-output = { type = "list", artifacts = ["@/specs/dictionary.md"] }
-
-[[rules]]
-relation = "defines_terms_for"
-input = { type = "one_of", artifacts = ["@/specs/dictionary.md"] }
-output = { type = "union", items = [
-  { type = "files", pattern = "@/specs/**/*.md" },
-  { type = "files", pattern = "@/llm_tool_cli/**/*.py" },
-  { type = "list", artifacts = [
-    "@/AGENTS.md",
-    "@/CHANGELOG.md",
-    "@/README.md",
-    "@/depmesh.toml",
-    "@/tach.toml",
-    "@/bin/depmesh/tach_map_query.py",
-  ] },
-] }
-
-###############################
-# Relation: indexed_by / indexes
-###############################
-
-[[relations]]
-id = "indexed_by"
-description = "Indexes that list the specification."
-
-[[relations]]
-id = "indexes"
+[relations.indexes]
+reverse_id = "indexed_by"
 description = "Specifications listed by the index."
-
-[[rules]]
-relation = "indexed_by"
-input = { type = "glob", pattern = "@/specs/**/*.md" }
-output = { type = "list", artifacts = ["@/specs/intro.md"] }
-
-[[rules]]
-relation = "indexes"
-input = { type = "one_of", artifacts = ["@/specs/intro.md"] }
-output = { type = "files", pattern = "@/specs/**/*.md" }
+reverse_description = "Indexes that list the specification."
+rules = ["spec_index => specifications"]

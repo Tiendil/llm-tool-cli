@@ -11,7 +11,15 @@ class TestBaseGlobPattern:
     @pytest.mark.parametrize("pattern_type", [FileGlobPattern, ProjectGlobPattern])
     @pytest.mark.parametrize(
         "pattern",
-        ["{*bad-name}", "{**}", "{***name}", "{*unclosed", "{*x}/{**x}", "@/src/{*1module}.py"],
+        [
+            "{*bad-name}",
+            "{**}",
+            "{***name}",
+            "{*unclosed",
+            "{*x}/{**x}",
+            "@/src/{*1module}.py",
+            "src/./{*bad-name}.py",
+        ],
     )
     def test_parse__invalid_capture_diagnostics(
         self, pattern_type: type[FileGlobPattern] | type[ProjectGlobPattern], pattern: str

@@ -130,7 +130,8 @@ At the start of a work session, read its usage:
 depmesh -p llm skill usage
 ```
 
-Query affected files for governing specifications, related tests, imports, and reverse imports when those relationships are relevant.
+Query affected files for governing specifications and related tests when those relationships are relevant.
+Use `ast-grep` for imports and reverse imports.
 
 ### `difftastic`
 

@@ -41,7 +41,7 @@ The index MUST be kept complete and accurate when specifications are added, remo
 - `specs/behavior/cache.md` — The shared disposable cache contract.
 - `specs/behavior/config.md` — Contracts for reusable configuration support and diagnostics.
 - `specs/behavior/protocol.md` — The shared output protocol contract.
-- `specs/behavior/paths.md` — The shared contract for interpreting project paths.
+- `specs/behavior/paths.md` — The shared contract for project paths and file discovery.
 - `specs/behavior/skills.md` — The contract for loading packaged skill documentation.
 - `specs/documentation/readme.md` — Requirements for the root README.
 - `specs/documentation/changelog.md` — Requirements for maintaining the project changelog.

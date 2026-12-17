@@ -208,20 +208,6 @@ wheels = [
 ]
 
 [[package]]
-name = "depmesh"
-version = "0.1.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "tomli" },
-    { name = "typer" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/09/40/0d6aae9a4dbe875f7af4e9e10617ce21a674b6bbd40c872bafe2a5d25ea8/depmesh-0.1.2.tar.gz", hash = "sha256:454fe930ba9236b1f9f7bbcb70fbce20b817ee88b1967ddfe09f79921143459c", size = 36344, upload-time = "2026-05-04T13:43:21.798Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1c/f9/94f0424aba8cb4c96df60a93994815665312e39cc22b34f639563934a113/depmesh-0.1.2-py3-none-any.whl", hash = "sha256:198a3bae748f8bea7a5159eea1e350df859fcea90b0b8fdeac3a800a730d92bc", size = 69289, upload-time = "2026-05-04T13:43:20.245Z" },
-]
-
-[[package]]
 name = "eradicate"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -576,7 +562,6 @@ dev = [
     { name = "black" },
     { name = "changy" },
     { name = "codespell" },
-    { name = "depmesh" },
     { name = "flake8" },
     { name = "flake8-absolute-import" },
     { name = "flake8-annotations-complexity" },
@@ -611,7 +596,6 @@ dev = [
     { name = "black", specifier = "==26.10.*" },
     { name = "changy", specifier = "==0.4.*" },
     { name = "codespell", specifier = "==2.4.*" },
-    { name = "depmesh", specifier = "==0.1.2" },
     { name = "flake8", specifier = "==7.4.*" },
     { name = "flake8-absolute-import", specifier = "==1.0.*" },
     { name = "flake8-annotations-complexity", specifier = "==0.2.*" },

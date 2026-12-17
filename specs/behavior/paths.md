@@ -234,19 +234,16 @@ A non-match MUST be distinguishable from a rejected pattern.
 
 ## File enumeration
 
-File enumeration MUST accept pattern text in the input forms defined in [Mixed path resolution](#mixed-path-resolution).
-
-Enumeration MUST resolve the project root and normalize the pattern lexically before traversal.
-After home expansion and normalization, absolute and home-relative patterns MUST lie at or below the supplied absolute root spelling or the resolved project root.
-Other normalized patterns MUST lie at or below the resolved project root.
-Enumeration MUST use the supplied spelling when both apply and treat the root as literal text.
+Callers MUST supply a resolved [project root](#project-root-resolution) and a parsed [project glob](#glob-patterns) for file enumeration.
+Enumeration MUST treat the root as a literal filesystem location.
+Callers MAY reuse both inputs across enumerations, and each enumeration MUST reflect the current filesystem contents.
 A symbolic link reached in the normalized literal prefix MUST produce an invalid-path diagnostic identifying the link.
 
 **Example:** The pattern `guides/../*.md` normalizes to `@/*.md` and enumerates root-level Markdown files without inspecting `guides`.
 
 File enumeration MUST use the same matching grammar as identifier matching.
 It MUST return unique canonical identifiers for existing regular files matching the pattern under the project root.
-The default pattern MUST recursively select all files.
+The pattern `**/*` MUST recursively select all regular files.
 Enumeration MUST NOT expose captures as additional result data.
 Files MUST be returned in lexicographic path-component order, with duplicates from recursive patterns removed.
 

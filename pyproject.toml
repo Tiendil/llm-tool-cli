@@ -42,7 +42,6 @@ dev = [
     "black==26.10.*",
     "changy==0.4.*",
     "codespell==2.4.*",
-    "depmesh==0.1.2",
     "flake8==7.4.*",
     "flake8-absolute-import==1.0.*",
     "flake8-annotations-complexity==0.2.*",

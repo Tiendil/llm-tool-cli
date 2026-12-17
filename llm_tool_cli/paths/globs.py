@@ -131,11 +131,7 @@ class ProjectGlobPattern(BaseGlobPattern):
 
         anchored = text if text.startswith("@") else "@/" + text.rstrip("/")
         normalized = normalize_project_path_id(anchored).map_err(lambda _: [InvalidProjectPath(path=text)]).unwrap()
-        return cls._from_normalized(normalized, input_text=text)
-
-    @classmethod
-    def _from_normalized(cls, text: ProjectPathId, *, input_text: str) -> Result[Self]:
-        return cls._from_text(text, matching_text=text.removeprefix("@/"), input_text=input_text)
+        return cls._from_text(normalized, matching_text=normalized.removeprefix("@/"), input_text=text)
 
     def match(self, path: ProjectPathId) -> dict[str, str] | None:
         """Match a canonical project identifier and return captures on success."""

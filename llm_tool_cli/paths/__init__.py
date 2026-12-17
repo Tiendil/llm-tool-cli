@@ -5,7 +5,7 @@ syntax belongs to callers. ``paths.errors`` exposes public path failures.
 """
 
 from llm_tool_cli.paths.entities import PathSegment
-from llm_tool_cli.paths.enumeration import enumerate_files
+from llm_tool_cli.paths.enumeration import enumerate_project_files
 from llm_tool_cli.paths.filesystem import (
     CacheRootPath,
     PathInput,
@@ -44,7 +44,7 @@ __all__ = [
     "RelativeProjectPath",
     "ResolvedProjectPath",
     "contains_path",
-    "enumerate_files",
+    "enumerate_project_files",
     "is_project_path_id",
     "join_path",
     "normalize_path",
