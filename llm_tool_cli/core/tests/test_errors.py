@@ -12,6 +12,7 @@ from llm_tool_cli.core.errors import (
     EnvironmentErrors,
     EnvironmentErrorsProxy,
     ErrorScopeTargetRequired,
+    FieldValidationError,
     InternalError,
     error_scope,
     exit_code_for_errors,
@@ -408,6 +409,13 @@ class TestEnvironmentError:
         error = ResourceUnavailable(path=Path("resource.txt"), reason="not configured")
 
         assert error.cause is None
+
+
+class TestFieldValidationError:
+    def test_str__formats_the_diagnostic_with_its_context(self) -> None:
+        diagnostic = ResourceUnavailable(path=Path("data.txt"), reason="denied")
+
+        assert str(FieldValidationError(diagnostic)) == diagnostic.format_message()
 
 
 class TestExitCodeForErrors:

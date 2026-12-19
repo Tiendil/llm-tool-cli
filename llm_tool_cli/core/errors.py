@@ -111,6 +111,17 @@ class EnvironmentError(BaseEntity):
 EnvironmentErrors = list[EnvironmentError]
 
 
+class FieldValidationError(ValueError):
+    """Raise in a Pydantic validator to pass a complete diagnostic to ``validate_model``."""
+
+    def __init__(self, diagnostic: EnvironmentError) -> None:
+        super().__init__(diagnostic)
+        self.diagnostic = diagnostic
+
+    def __str__(self) -> str:
+        return self.diagnostic.format_message()
+
+
 class DiagnosticValueError[Context, Diagnostic: EnvironmentError](ValueError, ABC):
     """A Pydantic validator failure that can build a diagnostic with context from its caller."""
 

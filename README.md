@@ -85,6 +85,9 @@ Use it as a context manager, for example `with error_scope("validate configurati
 Select one or both of `environment=True` and `internal=True`.
 Errors capture their respective nested scopes at construction; environment errors show them in diagnostics, and internal errors in traceback notes.
 
+Use [`validate_model()`](llm_tool_cli/core/validation.py) to report all Pydantic validation errors in one `Result`.
+Raise [`FieldValidationError`](llm_tool_cli/core/errors.py) in a validator to include your diagnostic and suggested fixes alongside the field path.
+
 At the CLI boundary, `command_context` handles unsuccessful `.unwrap()` calls by reporting those environment errors as diagnostic logical cells in the selected protocol.
 It discards pending ordinary results, delivers collected warnings after the diagnostics, and exits with the highest status declared by the errors.
 
