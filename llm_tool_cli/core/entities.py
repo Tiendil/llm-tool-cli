@@ -1,9 +1,12 @@
 import re
 from enum import IntEnum
-from typing import ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 import pydantic
 from pydantic_core import core_schema
+
+if TYPE_CHECKING:
+    from llm_tool_cli.core.result import Result
 
 
 class ExitCode(IntEnum):
@@ -63,6 +66,71 @@ class ToolName(Slug):
     """One canonical name shared by application identity, storage, and output."""
 
     __slots__ = ()
+
+
+class Identifier(str):
+    """A case-sensitive name starting with an ASCII letter or underscore.
+
+    Subsequent characters may also be ASCII digits. Declare `extra_chars = ".-"`
+    in the subclass body to permit literal dots and hyphens after the first
+    character. The rules are compiled when the class is defined.
+
+    Construction raises ValueError for invalid text. Use is_valid() for a
+    boolean check or parse() for a Result with an InvalidIdentifierFormat error.
+    """
+
+    __slots__ = ()
+    extra_chars: ClassVar[str] = ""
+    _pattern: ClassVar[re.Pattern[str] | None] = None
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        cls._pattern = re.compile(rf"[A-Za-z_][A-Za-z0-9_{re.escape(cls.extra_chars)}]*") if cls.extra_chars else None
+
+    def __new__(cls, value: str) -> Self:
+        # A subclass may allow characters that this type rejects.
+        if type(value) is cls:
+            return value
+        if not cls.is_valid(value):
+            from llm_tool_cli.core.errors import FieldValidationError, InvalidIdentifierFormat
+
+            raise FieldValidationError(
+                InvalidIdentifierFormat(
+                    id_type=cls.__name__,
+                    value=value if isinstance(value, str) else repr(value),
+                    extra_chars=cls.extra_chars,
+                )
+            )
+        return super().__new__(cls, str.__str__(value))
+
+    @classmethod
+    def is_valid(cls, value: object) -> bool:
+        if not isinstance(value, str):
+            return False
+        if cls._pattern is None:
+            return str.isascii(value) and str.isidentifier(value)
+        return cls._pattern.fullmatch(value) is not None
+
+    @classmethod
+    def parse(cls, text: str) -> "Result[Self]":
+        """Parse external input and report invalid syntax as InvalidIdentifierFormat."""
+        # The result and error modules depend on BaseEntity.
+        from llm_tool_cli.core import errors, result
+
+        try:
+            return result.Ok(cls(text))
+        except errors.FieldValidationError as exc:
+            return result.Err([exc.diagnostic])
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, _source_type: object, _handler: pydantic.GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_plain_validator_function(
+            cls,
+            json_schema_input_schema=core_schema.str_schema(),
+            serialization=core_schema.to_string_ser_schema(),
+        )
 
 
 class CheckedId(str):

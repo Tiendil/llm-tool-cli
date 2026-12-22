@@ -5,6 +5,7 @@ import posixpath
 import re
 from typing import NamedTuple, Never, Self
 
+from llm_tool_cli.core.entities import Identifier
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths.errors import InvalidGlobPattern, InvalidProjectPath
 from llm_tool_cli.paths.normalization import ProjectPathId, normalize_project_path_id
@@ -176,7 +177,7 @@ def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ..
             token = pattern[index + 1 : end]
             wildcard = "**" if token.startswith("**") else "*"
             name = token[len(wildcard) :]
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is None:
+            if not Identifier.is_valid(name):
                 return Err([InvalidGlobPattern(pattern=input_text, reason=f"invalid capture name `{name}`")])
             expression = _RECURSIVE_WILDCARD if wildcard == "**" else "[^/]*"
             tokens.append(_GlobToken(expression, name))

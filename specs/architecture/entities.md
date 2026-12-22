@@ -81,14 +81,8 @@ Direct construction of a `NewType` MUST be treated as an assertion that the call
 
 ### Validated strings
 
-String types with validating constructors MUST apply the same normalization and validation during direct construction and Pydantic model validation.
+Direct construction and Pydantic validation MUST apply the target type's normalization and validation rules, even for subclass instances.
 Model validation MUST preserve the semantic type, and serialization MUST produce its string value.
-
-Each concrete `CheckedId` type MUST declare a nonempty prefix.
-Consumers supply the nonnegative integer for each ID.
-The ID MUST have the form `<prefix>-<number>-<suffix>`, with the number in decimal and the same number in Base62 as the suffix.
-The Base62 alphabet MUST use `a-z`, then `A-Z`, then `0-9`, with `a` representing zero.
-Construction and validation MUST require the exact prefix and both numeric representations without signs, padding or leading zeros.
 
 ## Static typing suppressions
 

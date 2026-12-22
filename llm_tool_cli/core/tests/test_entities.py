@@ -3,7 +3,8 @@ import json
 import pydantic
 import pytest
 
-from llm_tool_cli.core.entities import BaseEntity, CheckedId, Slug
+from llm_tool_cli.core.entities import BaseEntity, CheckedId, Identifier, Slug
+from llm_tool_cli.core.errors import FieldValidationError, InvalidIdentifierFormat
 
 
 class _NestedEntity(BaseEntity):
@@ -223,3 +224,79 @@ class TestCheckedId:
             assert isinstance(item_id, _ItemId)
             assert item_id == value
             assert adapter.dump_json(item_id) == encoded
+
+
+class _QualifiedId(Identifier):
+    extra_chars = ".-"
+
+
+class _SimpleId(_QualifiedId):
+    extra_chars = ""
+
+
+class _BracketId(Identifier):
+    extra_chars = "]-"
+
+
+class TestIdentifier:
+    @pytest.mark.parametrize(
+        "id_type,value",
+        [(Identifier, "_"), (Identifier, "aZ_09"), (_QualifiedId, "A.b-2"), (_SimpleId, "A_b2"), (_BracketId, "x]-")],
+    )
+    def test_parse__preserves_spelling_and_type(self, id_type: type[Identifier], value: str) -> None:
+        assert id_type.is_valid(value)
+        for identifier in (id_type(value), id_type.parse(value).unwrap()):
+            assert isinstance(identifier, id_type)
+            assert identifier == value
+
+    @pytest.mark.parametrize("value", ["", "1a", "a.b", "a-b", " a", "a\n", "a b", "é", "aé", "a９"])
+    def test_new__rejects_invalid_spelling(self, value: str) -> None:
+        assert not Identifier.is_valid(value)
+        with pytest.raises(ValueError):
+            Identifier(value)
+
+    @pytest.mark.parametrize(
+        "id_type,value",
+        [
+            (_QualifiedId, ".a"),
+            (_QualifiedId, "-a"),
+            (_QualifiedId, "a:b"),
+            (_QualifiedId, " a.b "),
+            (_BracketId, "]a"),
+            (_BracketId, _QualifiedId("a.b")),
+            (_SimpleId, _QualifiedId("a.b")),
+            (Identifier, _QualifiedId("a.b")),
+        ],
+    )
+    def test_parse__reports_invalid_text_for_target_type(self, id_type: type[Identifier], value: str) -> None:
+        expected = InvalidIdentifierFormat(id_type=id_type.__name__, value=value, extra_chars=id_type.extra_chars)
+        adapter = pydantic.TypeAdapter(id_type)
+
+        assert not id_type.is_valid(value)
+        with pytest.raises(ValueError):
+            id_type(value)
+        assert id_type.parse(value).unwrap_err() == [expected]
+        with pytest.raises(pydantic.ValidationError) as caught:
+            adapter.validate_python(value)
+        [detail] = caught.value.errors()
+        failure = detail["ctx"]["error"]
+        assert isinstance(failure, FieldValidationError)
+        assert failure.diagnostic == expected
+        with pytest.raises(pydantic.ValidationError):
+            adapter.validate_json(json.dumps(value))
+
+    @pytest.mark.parametrize("value", [b"name", 42, None])
+    def test_is_valid__rejects_non_strings(self, value: object) -> None:
+        assert not Identifier.is_valid(value)
+        with pytest.raises(pydantic.ValidationError):
+            pydantic.TypeAdapter(Identifier).validate_python(value)
+
+    @pytest.mark.parametrize("value", ["Name.A-2", _QualifiedId("Name.A-2"), Identifier("Name")])
+    def test_pydantic_schema__produces_target_type_and_serializes_as_string(self, value: str) -> None:
+        adapter = pydantic.TypeAdapter(_QualifiedId)
+        encoded = json.dumps(value).encode()
+
+        for identifier in (adapter.validate_python(value), adapter.validate_json(encoded)):
+            assert isinstance(identifier, _QualifiedId)
+            assert identifier == value
+            assert adapter.dump_json(identifier) == encoded

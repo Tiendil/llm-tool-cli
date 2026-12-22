@@ -111,6 +111,20 @@ class EnvironmentError(BaseEntity):
 EnvironmentErrors = list[EnvironmentError]
 
 
+class InvalidIdentifierFormat(EnvironmentError):
+    """An input does not match the requested identifier type."""
+
+    code: str = "invalid_identifier_format"
+    message: str = "Invalid {error.id_type} {error.value!r}."
+    ways_to_fix: list[str] = [
+        "Start with an ASCII letter or underscore. "
+        "After that, use only ASCII letters, digits or characters from `_{error.extra_chars}`."
+    ]
+    id_type: str
+    value: str
+    extra_chars: str
+
+
 class FieldValidationError(ValueError):
     """Raise in a Pydantic validator to pass a complete diagnostic to ``validate_model``."""
 
