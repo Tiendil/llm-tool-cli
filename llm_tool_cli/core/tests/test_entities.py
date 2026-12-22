@@ -3,7 +3,7 @@ import json
 import pydantic
 import pytest
 
-from llm_tool_cli.core.entities import BaseEntity, Slug
+from llm_tool_cli.core.entities import BaseEntity, CheckedId, Slug
 
 
 class _NestedEntity(BaseEntity):
@@ -138,3 +138,88 @@ class TestSlug:
     def test_pydantic_schema__rejects_invalid_input(self, value: object) -> None:
         with pytest.raises(pydantic.ValidationError):
             pydantic.TypeAdapter(Slug).validate_python(value)
+
+
+class _ItemId(CheckedId):
+    prefix = "item"
+
+
+class TestCheckedId:
+    @pytest.mark.parametrize(
+        "number,expected",
+        [(0, "item-0-a"), (42, "item-42-Q"), (61, "item-61-9"), (62, "item-62-ba")],
+    )
+    def test_build__produces_canonical_id(self, number: int, expected: str) -> None:
+        built = _ItemId.build(number)
+        parsed = _ItemId(expected)
+
+        assert isinstance(built, _ItemId)
+        assert isinstance(parsed, _ItemId)
+        assert built == parsed == expected
+        assert built.number == parsed.number == number
+        assert _ItemId.is_valid(expected)
+
+    @pytest.mark.parametrize("number", [-1, True, False, 0.0, 1.0])
+    def test_build__rejects_invalid_numbers(self, number: int) -> None:
+        with pytest.raises(ValueError):
+            _ItemId.build(number)
+
+    def test_build__uses_decimal_digits_for_int_subclasses(self) -> None:
+        class HexNumber(int):
+            def __str__(self) -> str:
+                return hex(self)
+
+        assert _ItemId.build(HexNumber(42)) == "item-42-Q"
+
+    def test_build__requires_a_prefix(self) -> None:
+        with pytest.raises(ValueError):
+            CheckedId.build(0)
+
+    def test_new__preserves_validated_text_from_str_subclasses(self) -> None:
+        class MaskedText(str):
+            def __str__(self) -> str:
+                return "***"
+
+        assert _ItemId(MaskedText("item-42-Q")) == "item-42-Q"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            "Item-42-Q",
+            "item-42-q",
+            "item-x-Q",
+            "item-042-Q",
+            "item-４２-Q",
+            "item--1-b",
+            "item-42",
+            " item-42-Q",
+            "item-42-Q\n",
+        ],
+    )
+    def test_new__rejects_invalid_ids(self, value: str) -> None:
+        adapter = pydantic.TypeAdapter(_ItemId)
+
+        assert not _ItemId.is_valid(value)
+        with pytest.raises(ValueError):
+            _ItemId(value)
+        with pytest.raises(pydantic.ValidationError):
+            adapter.validate_python(value)
+        with pytest.raises(pydantic.ValidationError):
+            adapter.validate_json(json.dumps(value))
+
+    @pytest.mark.parametrize("value", [b"item-42-Q", 42, None])
+    def test_is_valid__rejects_non_strings(self, value: object) -> None:
+        assert not _ItemId.is_valid(value)
+        with pytest.raises(pydantic.ValidationError):
+            pydantic.TypeAdapter(_ItemId).validate_python(value)
+
+    def test_pydantic_schema__preserves_id_type_and_serializes_as_string(self) -> None:
+        adapter = pydantic.TypeAdapter(_ItemId)
+        value = "item-42-Q"
+        encoded = json.dumps(value).encode()
+
+        for item_id in (adapter.validate_python(value), adapter.validate_json(encoded)):
+            assert isinstance(item_id, _ItemId)
+            assert item_id == value
+            assert adapter.dump_json(item_id) == encoded

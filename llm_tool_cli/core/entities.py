@@ -1,6 +1,6 @@
 import re
 from enum import IntEnum
-from typing import Self
+from typing import ClassVar, Self
 
 import pydantic
 from pydantic_core import core_schema
@@ -63,3 +63,67 @@ class ToolName(Slug):
     """One canonical name shared by application identity, storage, and output."""
 
     __slots__ = ()
+
+
+class CheckedId(str):
+    """A prefixed numeric ID with a Base62 suffix to catch typing mistakes.
+
+    Set a nonempty `prefix` on each subclass. With prefix "job", JobId.build(42)
+    produces "job-42-Q". JobId(text) raises ValueError for invalid IDs.
+    Pydantic reads and writes strings and raises ValidationError for invalid IDs.
+    """
+
+    __slots__ = ()
+    prefix: ClassVar[str] = ""
+
+    def __new__(cls, value: str) -> Self:
+        identifier = cls._parse(value)
+        if identifier is None:
+            raise ValueError(f"Invalid {cls.__name__}: {value!r}")
+        return identifier
+
+    @staticmethod
+    def _encode_base62(number: int) -> str:
+        alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        digits = []
+        while number > 0:
+            number, index = divmod(number, len(alphabet))
+            digits.append(alphabet[index])
+        return "".join(reversed(digits)) or alphabet[0]
+
+    @classmethod
+    def build(cls, number: int) -> Self:
+        """Build an ID from a nonnegative integer supplied by the caller."""
+        if not cls.prefix:
+            raise ValueError(f"{cls.__name__} requires a nonempty prefix.")
+        if not isinstance(number, int) or isinstance(number, bool) or number < 0:
+            raise ValueError("An ID number must be a nonnegative integer.")
+        # Integer subclasses may format their values differently.
+        number = int(number)
+        return super().__new__(cls, f"{cls.prefix}-{number}-{cls._encode_base62(number)}")
+
+    @classmethod
+    def _parse(cls, value: object) -> Self | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            _, number, _ = value.rsplit("-", 2)
+            identifier = cls.build(int(number))
+        except ValueError:
+            return None
+        return identifier if identifier == value else None
+
+    @classmethod
+    def is_valid(cls, value: object) -> bool:
+        """Check the prefix, exact decimal spelling and suffix."""
+        return cls._parse(value) is not None
+
+    @property
+    def number(self) -> int:
+        return int(self.rsplit("-", 2)[1])
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, _source_type: object, _handler: pydantic.GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(cls, core_schema.str_schema(strict=True))

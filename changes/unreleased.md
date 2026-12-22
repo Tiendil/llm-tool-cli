@@ -8,3 +8,4 @@
 ### Changes
 
 - `BaseEntity` now reads and writes `bytes` fields as URL-safe Base64 in JSON by default, so arbitrary binary data can round-trip.
+- Subclass `llm_tool_cli.core.entities.CheckedId` and set `prefix` to create numeric IDs with a Base62 suffix that helps catch typos. With `prefix = "job"`, `JobId.build(42)` produces `job-42-Q`. Use `JobId.is_valid(text)` to check an ID or `JobId(text).number` to read its number.
