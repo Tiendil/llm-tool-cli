@@ -1,3 +1,5 @@
+import json
+
 import pydantic
 import pytest
 
@@ -36,6 +38,17 @@ class TestBaseEntity:
 
         with pytest.raises(pydantic.ValidationError):
             setattr(entity, "name", "changed")
+
+    def test_model_config__round_trips_bytes_as_base64(self) -> None:
+        class BinaryEntity(BaseEntity):
+            data: bytes
+
+        entity = BinaryEntity(data=b"\xfb\xff")
+
+        json_data = entity.to_json()
+
+        assert json.loads(json_data) == {"data": "-_8="}
+        assert BinaryEntity.from_json(json_data) == entity
 
     @pytest.mark.parametrize("changes", [{}, {"name": "after"}])
     def test_replace__returns_deep_copy_with_changes(self, changes: dict[str, object]) -> None:

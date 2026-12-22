@@ -24,6 +24,8 @@ class BaseEntity(pydantic.BaseModel):
         frozen=True,
         validate_assignment=True,
         from_attributes=False,
+        ser_json_bytes="base64",
+        val_json_bytes="base64",
     )
 
     def replace(self, **changes: object) -> Self:

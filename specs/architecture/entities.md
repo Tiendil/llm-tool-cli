@@ -54,6 +54,7 @@ The library MUST provide a shared Pydantic base for validation, copying, and JSO
 Models SHOULD inherit it for consistent behavior, but MAY use Pydantic directly for external input shapes or third-party model contracts.
 The base MUST deeply copy existing data and apply trusted changes without validation in its copy-with-changes operation, allowing immutable updates.
 It MUST support JSON serialization and reconstruct validated instances of the concrete type.
+By default, the shared base MUST encode and decode `bytes` fields in JSON using URL-safe Base64.
 
 ## Semantic types
 
