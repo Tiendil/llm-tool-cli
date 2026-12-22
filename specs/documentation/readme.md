@@ -96,9 +96,9 @@ It MUST distinguish these configuration lifetimes:
 
 - application identity initialized before CLI parsing.
 - invocation settings and an independently bound output emitter.
-- selected project settings established after successful configuration validation and unnecessary for projectless commands.
+- selected project settings established by discovery or successful initialization and unnecessary for projectless commands.
 
-It MUST distinguish shared project-location settings from application-owned configuration schemas and loaded settings.
+It MUST distinguish project location from application settings and explain how to retain the project through delivery and load settings only when needed.
 It MUST explain that applications choose scopes for their own resources without a fixed hierarchy or a requirement to prepare unused resources.
 It MUST clarify that binding an object does not construct, copy, or clean it up, and that accessing an unset required binding raises an internal error.
 It MUST link to the context architecture and project-scoping contract for details.

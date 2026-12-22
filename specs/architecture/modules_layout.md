@@ -80,24 +80,23 @@ Ownership MUST separate these lifetimes:
 - `config.runtime` — Effective invocation protocol, independent of identity and project availability.
 - `config.project` — Selected absolute configuration path and project root derived from its parent.
 
-Applications using project setup MUST declare their default filename in static settings without competing constants.
+Applications using automatic discovery or initialization MUST declare their default filename in static settings without competing constants.
 Static settings MUST supply one canonical tool name shared by rendering and per-tool storage selection.
 Identity initialization MUST follow Application identity in `specs/behavior/cli.md`.
 Static settings MUST NOT store a separately configurable cell label.
 
-Project preparation MUST expose synchronous loading and initialization scopes yielding a result for the supplied Pydantic schema.
-On entry, project preparation MUST:
+`config.project` MUST separate three responsibilities.
 
-1. use the static filename to select an existing file or create a starter without upward discovery.
-2. load the configuration.
-3. validate the configuration.
-4. bind complete project settings.
+- Discovery MUST bind an existing project's location without reading the file.
+- Loading MUST use the active project's path and leave its binding unchanged.
+- Initialization MUST validate the starter before binding the new project.
 
-Expected preparation failures MUST yield unchanged errors without binding; body exceptions MUST propagate unchanged.
-Missing static filenames MUST raise an internal configuration error before filesystem access.
+Discovery and initialization MUST provide synchronous scopes.
+Loading and initialization MUST share [configuration validation](../behavior/config.md#project-configuration-validation).
 
 Callers MUST retain project contexts through dependent execution/output; CLI callers MUST register them in framework resource lifecycles.
 Projectless commands MUST NOT establish project bindings.
+Domain operations that need the current project's location MUST use the active binding.
 Settings MUST be the sole source of their fields, without copies in application state.
 Application settings and derived runtime objects MUST remain consumer-owned and separate.
 
@@ -109,6 +108,7 @@ Runtime, project, and static settings MUST be independently preparable; tests re
 The library MUST own Typer's runtime dependency/version constraint, global-option parsing, and command-specific defaults.
 Shared command context MUST read parsed root parameters and bind effective runtime settings and fresh output through framework resources.
 It MUST retain unresolved optional configuration input separately and read effective protocol from active settings without copying.
+CLI callers MUST register discovery separately from command setup for operations that use an existing project.
 Protocol selection MUST follow `specs/behavior/cli.md`.
 
 Commands MUST submit cells directly to shared output.
@@ -137,7 +137,7 @@ Shared command registration MUST support these capabilities independently of con
 Shared commands MUST use shared command scope for protocol selection, output, and finalization.
 Initialization MUST use shared project preparation with invocation cwd/unresolved input and emit a creation acknowledgement with the active path.
 Registration MUST NOT prepare projects; schema and starter contents MUST remain consumer-owned.
-The shared cache command MUST delegate storage effects and result projection to `tool_cache`, under Cache cleanup command in `specs/behavior/cli.md`.
+The shared cache command MUST delegate storage and projection to `tool_cache` under [Cache cleanup](../behavior/cli.md#cache-cleanup-command).
 Consumers MUST own command-group composition and cache policy; shared command setup MUST own invocation cache-location selection.
 
 CLI MUST use core exit-status policy and the categories in `specs/behavior/cli.md`, without replacing consumer failure categories.
@@ -178,6 +178,7 @@ The public path boundary MUST provide:
 - filesystem conversion.
 
 Operations MUST distinguish fallible resolution/validation from direct operations whose typed preconditions establish valid input.
+`paths` MUST own hashing of resolved absolute paths.
 `paths.globs` MUST own filesystem-independent glob operations.
 `paths.enumeration` MUST own file discovery and use `paths.globs` for pattern matching.
 `paths.errors` MUST own typed failures for:
@@ -199,15 +200,15 @@ Locking MUST remain independent of cache payloads, project configuration, and ap
 
 `tool_cache` MUST own:
 
-- disposable entry storage.
+- disposable storage for project and global entries.
 - entry identity and ownership tracking.
 - coordinated access.
-- ownership-aware cleanup.
+- ownership-aware cleanup for one project, the global entry, or the entire cache.
 
 Cache identity MUST remain independent of payload semantics and persistence representation.
 Cache access and cleanup MUST coordinate through `file_locks`.
 Cache operations MUST follow `specs/behavior/cache.md` at their caller boundary.
-Consumers MUST own cache selection, payload semantics, and application-specific storage policies.
+Consumers MUST select the cache root and scope, supply any project root and own payload semantics and storage policy.
 Cache storage MUST remain independent of tool identity discovery and application resource bindings.
 `tool_cache` MUST separately own cache-location selection under Tool storage locations in `specs/behavior/paths.md`.
 Public `tool_cache.cells` MUST own pure cache-result projections independently of storage effects and output delivery.
@@ -225,7 +226,7 @@ It MUST NOT own:
 
 Cache and state location selection MUST use the shared application identity independently of project configuration and application resource bindings.
 Location selection and child-path resolution MUST follow Tool storage locations in `specs/behavior/paths.md` through shared path facilities.
-Public `tool_state.project_locks` MUST separately own project identity and project operation coordination, composing state-directory and file-lock facilities.
+Public `tool_state.project_locks` MUST coordinate project operations using shared path hashing, state directories and file locks.
 Project coordination MUST propagate lower-level diagnostics unchanged.
 Callers MUST own project selection, acquisition policy, and operation lifetimes; project coordination MUST NOT load or activate projects.
 
@@ -246,7 +247,8 @@ The library MUST NOT prescribe schema versions/defaults; fields MUST NOT access 
 Configuration operations MUST preserve the semantic distinction between configuration paths and other filesystem inputs.
 Creation MUST accept unvalidated target paths; selection and resolution MUST establish the guarantees required by their contracts.
 
-Consumers MUST supply filename/cwd and own templates, schemas, and application resource setup.
+Consumers MUST supply the working directory and any required default filename.
+They MUST own templates, schemas and application resource setup.
 Shared project contexts MUST manage project settings/scopes.
 Configuration errors MUST belong to `config.errors`.
 Template-read diagnostics MUST retain:

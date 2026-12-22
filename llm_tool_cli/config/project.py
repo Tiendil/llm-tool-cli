@@ -10,7 +10,7 @@ from llm_tool_cli.config.files import initialize_config, load_config, locate_con
 from llm_tool_cli.core import settings
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.result import Err, Result
+from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import PathInput, ProjectConfigPath, ProjectRootPath
 
 
@@ -33,20 +33,34 @@ project_config = ContextValue[ProjectConfig]("project_config")
 
 
 @contextmanager
-def load_project[T: pydantic.BaseModel](
-    config_class: type[T], *, cwd: PathInput, path: ProjectConfigPath | None = None
-) -> Iterator[Result[T]]:
-    """Select and validate a configuration, binding its project for the scope.
+def project_context(*, cwd: PathInput, path: ProjectConfigPath | None = None) -> Iterator[Result[None]]:
+    """Bind the project identified by an existing configuration file without reading its contents."""
+    selected = locate_config(settings.static_config.get().config_filename, path=path, cwd=cwd)
+    if selected.is_err():
+        yield Err(selected.unwrap_err())
+        return
+    config_path = selected.unwrap()
+    # Upward discovery already checked the file. Explicit paths are only resolved.
+    if path is not None:
+        try:
+            is_file = config_path.is_file()
+        except OSError as exc:
+            yield Err([errors.DiscoveryFailed(path=config_path, reason=str(exc)).with_cause(exc)])
+            return
+        if not is_file:
+            yield Err([errors.NotFound(path=config_path, reason="Expected an existing configuration file.")])
+            return
+    with project_config.scope(ProjectConfig(config_path=config_path)):
+        yield Ok(None)
 
-    Failures yield an error result without replacing the active project. The
-    caller owns the scope's lifetime and application-specific configuration use.
+
+def load_project_config[T: pydantic.BaseModel](config_class: type[T]) -> Result[T]:
+    """Read and validate the active project's configuration.
+
+    A project must already be bound. Loading leaves the binding unchanged,
+    including when schema or application validation fails.
     """
-    filename = settings.static_config.get().config_filename
-    if filename is None:
-        raise errors.ConfigFilenameNotSet()
-    selected = locate_config(filename, path=path, cwd=cwd)
-    with _load_project_config(selected, config_class) as result:
-        yield result
+    return _load_validated_config(project_config.get().config_path, config_class)
 
 
 @contextmanager
@@ -67,27 +81,22 @@ def initialize_project[T: pydantic.BaseModel](
     if filename is None:
         raise errors.ConfigFilenameNotSet()
     selected = initialize_config(filename, package=package, template=template, cwd=cwd, path=path)
-    with _load_project_config(selected, config_class) as result:
-        yield result
-
-
-@contextmanager
-def _load_project_config[T: pydantic.BaseModel](
-    selected: Result[ProjectConfigPath], config_class: type[T]
-) -> Iterator[Result[T]]:
     if selected.is_err():
         yield Err(selected.unwrap_err())
         return
-    path = selected.unwrap()
-    loaded = load_config(path, config_class)
+    config_path = selected.unwrap()
+    loaded = _load_validated_config(config_path, config_class)
     if loaded.is_err():
         yield loaded
         return
+    with project_config.scope(ProjectConfig(config_path=config_path)):
+        yield loaded
+
+
+@unwrap_to_error
+def _load_validated_config[T: pydantic.BaseModel](path: ProjectConfigPath, config_class: type[T]) -> Result[T]:
+    config = load_config(path, config_class).unwrap()
     validator = settings.static_config.get().config_validator
     if validator is not None:
-        validation = validator(loaded.unwrap())
-        if validation.is_err():
-            yield Err(validation.unwrap_err())
-            return
-    with project_config.scope(ProjectConfig(config_path=path)):
-        yield loaded
+        validator(config).unwrap()
+    return Ok(config)

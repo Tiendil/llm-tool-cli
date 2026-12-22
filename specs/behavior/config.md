@@ -69,12 +69,15 @@ Selection MUST NOT read/validate contents.
 Discovery-only lookup MUST distinguish absence from filesystem failure.
 Required selection with no match MUST return a missing-configuration diagnostic, identifying starting directory in `path` and filename/search scope in `reason`.
 
+An explicit path MUST work without a default filename.
+Selection MUST report a missing configuration when neither is available.
+
 ## Initialization target selection
 
 Initialization MUST resolve an explicit path or the default filename in supplied cwd.
 Selection MUST NOT search ancestors, read, or create.
 
-**Example:** Child-directory initialization selects the child's file even when ordinary loading would discover a parent's configuration.
+**Example:** Child-directory initialization selects the child's file even when discovery would select a parent's configuration.
 
 ## Configuration loading
 
@@ -124,19 +127,36 @@ File initialization MUST NOT:
 
 ## Project scopes
 
-Entering a project-loading scope MUST select and validate configuration; entering a project-initialization scope MUST create and validate it.
-Both MUST use the configured default filename and supplied schema/cwd/optional path; initialization MUST also accept template location.
-Preparation MUST occur on entry.
-Only successful validation MUST expose the selected absolute path and derived parent as the active project and yield loaded configuration as success.
-The selected project MUST remain unchanged and available until scope exit.
-Selection MUST enforce path policy; subsequent loading MUST use the selected path and root.
+On successful entry, a project scope MUST expose the absolute configuration path and its resolved parent directory as the project root.
+On exit, it MUST restore the previous binding, including absence.
+Preparation failures MUST stop setup and preserve the previous binding and original diagnostics.
+Unexpected exceptions MUST propagate.
+Project setup MUST leave the runtime protocol, output, application settings and workspace untouched.
 
-Preparation MUST neither require nor alter the effective runtime protocol.
-Expected failures MUST yield unchanged errors without replacing the caller's active project or continuing preparation.
-Created files MUST remain after subsequent load/validation failure.
-Unexpected preparation/body exceptions MUST propagate unchanged.
-Missing default filenames MUST raise internally before filesystem access.
-Preparation MUST NOT install application-specific settings, construct workspaces, or emit output.
+### Discovery
+
+Discovery MUST select an [existing configuration](#existing-configuration-selection) without reading or validating it.
+A missing file or an explicit path to a directory MUST produce a missing-configuration diagnostic.
+Inspection errors MUST produce a discovery failure.
+
+### Loading the active project's configuration
+
+Loading MUST use the active path without repeating discovery or requiring a default filename.
+It MUST raise an internal error if no project is bound.
+The binding MUST remain unchanged throughout validation and after success or failure.
+
+**Example:** If the file disappears, loading reports a read failure even if a parent has another configuration.
+
+### Initialization
+
+Project initialization MUST [create the starter](#configuration-initialization) without upward discovery and validate it before binding the project.
+A missing static default filename MUST raise an internal error before filesystem access.
+A failed load or validation MUST leave the created file in place.
+
+### Project configuration validation
+
+Loading and initialization MUST apply the [supplied schema](#configuration-loading), then run the optional application validator once.
+Both MUST return the validated configuration or propagate the original failure.
 
 ## Failure diagnostics
 

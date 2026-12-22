@@ -12,7 +12,9 @@ from typer.testing import CliRunner
 from llm_tool_cli.cli.application import create_app
 from llm_tool_cli.cli.context import CommandContext, command_context
 from llm_tool_cli.cli.errors import InvalidArguments
-from llm_tool_cli.config import BaseConfig, load_project
+from llm_tool_cli.config import BaseConfig
+from llm_tool_cli.config import errors as config_errors
+from llm_tool_cli.config import load_project_config, project_context
 from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.entities import ExitCode, ToolName
@@ -28,6 +30,7 @@ from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.protocol.cell_shortcuts import info, operation_succeeded
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.warning import WarningCell
+from llm_tool_cli.protocol.tests.helpers import assert_error_cells
 
 __all__ = ["isolated_settings"]
 
@@ -48,16 +51,18 @@ class TestMigrationCommand:
     def test_command_scope_renders_only_applicable_migration_guidance(
         self, tmp_path: Path, protocol: Protocol, text: str, expect_command: bool
     ) -> None:
-        initialize(name=ToolName("sample-tool"), config_filename=ConfigFilename("tool.toml"))
-        (tmp_path / "tool.toml").write_text(text, encoding="utf-8")
+        initialize(name=ToolName("sample-tool"))
+        path = tmp_path / "tool.toml"
+        path.write_text(text, encoding="utf-8")
         app = create_app(help="Inspect a test project.")
 
         @app.command()
         def show(context: typer.Context) -> None:
-            with command_context(context):
-                context.with_resource(load_project(BaseConfig[Literal[2]], cwd=PathInput(tmp_path))).unwrap()
+            with command_context(context) as command:
+                context.with_resource(project_context(cwd=PathInput(Path.cwd()), path=command.config_input)).unwrap()
+                load_project_config(BaseConfig[Literal[2]]).unwrap()
 
-        result = CliRunner().invoke(app, ["-p", protocol.value, "show"])
+        result = CliRunner().invoke(app, ["-p", protocol.value, "--config", str(path), "show"])
 
         assert result.exit_code == ExitCode.configuration_error
         assert not result.stderr
@@ -85,6 +90,7 @@ class TestCommandContext:
         previous = CollectingEmitter()
         with active_output.scope(previous):
             with typer.Context(TyperCommand("show")) as context:
+                context.params["config_path"] = ProjectConfigPath(Path("missing.toml"))
                 with command_context(context):
                     assert not project_config.is_set()
                     active_output.get().emit([info("Without a project")]).unwrap()
@@ -109,6 +115,7 @@ class TestCommandContext:
     ) -> None:
         initialize(name=ToolName("test"))
         project = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "active.toml"))
+        project.config_path.write_bytes(b"\xff")
         cache = CacheRootPath(tmp_path / "active-cache")
         stream = io.StringIO()
         rendered: list[list[LogicCell]] = []
@@ -125,8 +132,9 @@ class TestCommandContext:
 
         @app.command()
         def show(context: typer.Context) -> None:
-            with command_context(context):
-                context.with_resource(project_config.scope(project))
+            with command_context(context) as command:
+                context.with_resource(project_context(cwd=PathInput(Path.cwd()), path=command.config_input)).unwrap()
+                assert project_config.get() == project
                 context.with_resource(runtime_config.scope(runtime_config.get().replace(cache_dir=cache)))
                 context.with_resource(active_output.scope(ProjectEmitter(stream=stream)))
                 active_output.get().emit([WarningCell(message="A warning")]).unwrap()
@@ -143,7 +151,7 @@ class TestCommandContext:
             runtime_config.scope(previous_runtime),
             project_config.scope(previous_project),
         ):
-            result = CliRunner().invoke(app, ["-p", "automation", "show"])
+            result = CliRunner().invoke(app, ["-p", "automation", "--config", str(project.config_path), "show"])
             assert active_output.get() == previous_output
             assert runtime_config.get() == previous_runtime
             assert project_config.get() == previous_project
@@ -156,6 +164,32 @@ class TestCommandContext:
         assert not previous_output.cells
         if failure is not None and not isinstance(failure, (typer.Exit, UnwrapError)):
             assert result.exception == failure
+
+    def test_failed_discovery_skips_operation_and_restores_caller_resources(self, tmp_path: Path) -> None:
+        initialize(name=ToolName("test"), config_filename=ConfigFilename("tool.toml"))
+        app = create_app(help="Inspect a test project.")
+
+        @app.command()
+        def show(context: typer.Context) -> None:
+            with command_context(context) as command:
+                context.with_resource(project_context(cwd=PathInput(Path.cwd()), path=command.config_input)).unwrap()
+                pytest.fail("A failed discovery must stop the command")
+
+        missing = tmp_path / "missing.toml"
+        previous = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "outer.toml"))
+        runtime = RuntimeConfig(protocol=Protocol.llm, cache_dir=CacheRootPath(tmp_path / "outer-cache"))
+        emitter = CollectingEmitter()
+        emitter.emit([info("Outer output")]).unwrap()
+        with project_config.scope(previous), runtime_config.scope(runtime), active_output.scope(emitter):
+            result = CliRunner().invoke(app, ["-p", "automation", "--config", str(missing), "show"])
+            assert project_config.get() == previous
+            assert runtime_config.get() == runtime
+            assert active_output.get() == emitter
+            assert len(emitter.cells) == 1
+
+        assert result.exit_code == ExitCode.configuration_error, result.output
+        record = json.loads(result.stdout)
+        assert_error_cells([record], [config_errors.NotFound(path=missing, reason=record["reason"])])
 
     def test_init__nested_skill_uses_leaf_command_default(self) -> None:
         initialize(name=ToolName("test"))

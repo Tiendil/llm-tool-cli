@@ -1,5 +1,3 @@
-import hashlib
-import os
 from pathlib import Path
 
 import pytest
@@ -11,7 +9,7 @@ from llm_tool_cli.file_locks import errors as lock_errors
 from llm_tool_cli.file_locks.tests.helpers import held_lock
 from llm_tool_cli.paths import ProjectRootPath
 from llm_tool_cli.paths import errors as path_errors
-from llm_tool_cli.paths import resolve_project_root
+from llm_tool_cli.paths import path_hash, resolve_project_root
 from llm_tool_cli.tool_state import ToolStateDirectory, errors
 from llm_tool_cli.tool_state.project_locks import project_lock, project_lock_path
 
@@ -22,7 +20,7 @@ class TestProjectLockPath:
         mocker.patch.dict("os.environ", {"XDG_STATE_HOME": str(state_root)})
         state = ToolStateDirectory.for_tool(ToolName("sample")).unwrap()
         root = ProjectRootPath(tmp_path / "project")
-        digest = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
+        digest = path_hash(root)
         selected = project_lock_path(state, root).unwrap()
         assert selected == state_root / "sample" / "projects" / digest / "operation.lock"
         assert project_lock_path(state, ProjectRootPath(tmp_path / "other")).unwrap() != selected

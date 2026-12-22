@@ -26,7 +26,8 @@ The canonical name MUST supply both per-tool storage names and rendering identit
 Cell labels MUST derive from that name under `specs/behavior/protocol.md` rather than be configured independently.
 It MUST remain separate from invocation/workspace settings.
 Unset access MUST raise an internal exception.
-An optional static default filename MUST be required for project setup, not parsing/rendering.
+Automatic discovery and project initialization MUST require a static default filename.
+Parsing, rendering and use of an explicit `--config` path for discovery and loading MUST work without one.
 When supplied, the default filename MUST be a string representing one nonempty filesystem component other than `.` or `..`.
 Static settings MUST preserve the supplied filename text.
 Identical initialization MUST succeed unchanged; conflicting names or filenames MUST raise internal errors without replacing settings.
@@ -52,7 +53,8 @@ Configuration-dependent operations MUST validate paths and report their diagnost
 Unusable paths MUST NOT prevent configuration-independent commands.
 Missing option values MUST remain parsing errors.
 
-**Example:** A directory reaches configuration loading for diagnosis but does not prevent a version command.
+**Example:** If `--config` points to a directory, project discovery reports a missing configuration.
+The same option leaves `version` unaffected.
 
 ## Cache directory option
 
@@ -91,9 +93,11 @@ Command setup MUST expose the effective protocol and a resolved absolute cache l
 Every executing command MUST receive the explicit cache override or the default location; there MUST be no unprepared cache-location state within an active invocation.
 Failed cache-location selection MUST prevent command execution, preserve the caller's runtime and output state, and report unchanged diagnostics under the selected protocol.
 The cache location MUST remain available through execution and output delivery without creating storage merely by exposing the location.
-An active project MUST identify an absolute configuration path and its parent root.
-Project preparation MUST follow the Project scopes contract in `specs/behavior/config.md`, preserving the selected project through dependent execution and output.
-Projectless commands MUST NOT establish an active project even with `--config`.
+Commands using an existing project MUST complete [discovery](./config.md#discovery) from the invocation working directory and optional `--config` path before project-dependent work.
+They MAY skip configuration loading.
+Discovery failure MUST stop that work and preserve the original diagnostics in the selected protocol.
+The [active project](./config.md#project-scopes) MUST remain available through output delivery.
+Projectless commands MUST skip discovery even with `--config`.
 
 Each command MUST start with fresh output state without changing unrelated caller context.
 Command closure MUST restore the caller's preceding runtime settings, project, and output state, including absence, after success, failure, or early exit.
@@ -155,17 +159,19 @@ Application-specific runtime preparation MUST NOT be required.
 
 Registration MUST expose one `clean` command directly on the supplied application without adding a command group.
 Callers MUST be able to supply command help and select the cache using the invocation's effective settings.
-The following MUST NOT prepare or access the cache:
+Help MUST describe the default and both flags.
+The command MUST accept no positional arguments and require no confirmation.
+It MUST apply [cleanup](./cache.md#cleanup) without reading configuration contents.
 
-- registration.
-- help.
-- completion.
-- rejected command arguments.
+- `clean` MUST make the current project available to the cache factory and clear only that project's entry.
+- `clean --global` MUST clear only the global entry.
+- `clean --all` MUST clear the global entry and all project entries.
 
-The command MUST accept no positional arguments or command-specific options and MUST NOT require confirmation.
-Execution MUST clean the selected cache without loading or activating a project.
-Storage effects MUST follow Cleanup in `specs/behavior/cache.md` for the caller-selected cache.
-Resources supplied for the invocation MUST remain available through result delivery and be released at command closure, including failure paths.
+Both flags MUST skip discovery even with `--config`.
+Combining them MUST produce an invalid-argument diagnostic before discovery.
+Registration, help and completion MUST NOT prepare or access the cache.
+Invalid arguments or failed discovery MUST stop execution before cache preparation or access.
+The command MUST retain caller resources through delivery and release them at closure, including on failure.
 Expected cache-selection or cleanup failures MUST follow Command error handling below without success output; unexpected exceptions MUST propagate.
 
 Success MUST emit one metadata-only cell with kind `cache`, including for an absent or already empty cache.
@@ -173,6 +179,7 @@ Its metadata MUST contain:
 
 - `type` — `cache`.
 - `operation` — `clean`.
+- `scope` — `project`, `global`, or `all` for the selected cleanup scope.
 - `cache_dir` — the effective absolute cache-root path.
 - `outcome` — `cleaned` when owned entries were removed, or `unchanged` otherwise.
 

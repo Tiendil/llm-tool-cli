@@ -65,17 +65,18 @@ def resolve_init_config_path(
 
 
 @unwrap_to_error
-def locate_config(filename: str, *, path: Path | None = None, cwd: Path) -> Result[ProjectConfigPath]:
+def locate_config(filename: str | None, *, path: Path | None = None, cwd: Path) -> Result[ProjectConfigPath]:
     """Select an explicit configuration path or discover the nearest file.
 
-    Explicit paths use ``resolve_config_path`` without falling back to discovery
-    or requiring an existing target. Otherwise, search with ``find_config`` and
-    return ``Err([NotFound(...)])`` if no match exists. Its ``path`` is the supplied search
-    directory and its ``reason`` identifies the filename and search scope.
+    Explicit paths use ``resolve_config_path`` without requiring an existing target
+    or a default filename. Otherwise, search with ``find_config`` and return
+    ``NotFound`` if the filename is missing or the search finds no match.
     Resolution and discovery failures propagate unchanged. No file is read.
     """
     if path is not None:
         return resolve_config_path(path, cwd)
+    if filename is None:
+        return Err([errors.NotFound(path=cwd, reason="No configuration path or default filename was supplied.")])
 
     config_path = find_config(filename, cwd).unwrap()
     if config_path is None:

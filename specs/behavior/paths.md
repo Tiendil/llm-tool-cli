@@ -146,6 +146,13 @@ Consumers MUST enforce any required existence or directory-kind constraints sepa
 
 Root resolution MUST NOT establish containment of any project path.
 
+## Path hashing
+
+Callers MUST supply a resolved absolute filesystem path.
+Hashing MUST work without filesystem access or an active project.
+The hash MUST be the lowercase hexadecimal SHA-256 digest of the filesystem-encoded path after platform case normalization.
+Project cache entries and project operation locks MUST use the same hash of the [resolved project root](#project-root-resolution).
+
 ## Root-anchored resolution
 
 Resolving a root-anchored identifier inside an already resolved project root MUST first apply lexical identifier normalization, then resolve the normalized path at or below that root with filesystem containment enforcement.
@@ -285,10 +292,11 @@ Cache and state locations MUST remain independent so cache selection and cleanup
 
 ### Cache roots
 
-An explicit cache-root override MUST take precedence over platform discovery.
+An explicit override MUST replace the entire default cache root.
 Home markers MUST expand, and relative overrides MUST resolve against the caller-supplied working directory.
 An unusable explicit override MUST fail without fallback.
 Without an override, selection MUST use the platform's per-user cache location for the supplied tool name.
+On Windows, the default MUST include the platform's `Cache` subdirectory to separate cache entries from locks.
 Unavailable default discovery MAY fall back to `~/.cache/<tool-name>`.
 Failures after selecting a location MUST NOT cause another location to be selected.
 

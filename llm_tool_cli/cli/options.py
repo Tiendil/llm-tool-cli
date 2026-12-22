@@ -26,7 +26,11 @@ ConfigOption = Annotated[
 
 CacheDirOption = Annotated[
     Path | None,
-    typer.Option("--cache-dir", metavar="DIRECTORY", help="Override the tool's cache root for this invocation."),
+    typer.Option(
+        "--cache-dir",
+        metavar="DIRECTORY",
+        help="Override the cache root for this invocation. Use a directory dedicated to this tool's cache.",
+    ),
 ]
 
 

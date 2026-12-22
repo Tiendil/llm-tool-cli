@@ -10,7 +10,8 @@ from llm_tool_cli.tool_cache import errors
 
 def _default_cache_root(name: ToolName) -> Result[Path]:
     try:
-        location = user_cache_path(name, appauthor=False, opinion=False, ensure_exists=False)
+        # Keep the platform's Cache subdirectory on Windows so cleanup cannot remove state locks.
+        location = user_cache_path(name, appauthor=False, ensure_exists=False)
         if location.is_absolute():
             return Ok(location)
     except (OSError, RuntimeError):

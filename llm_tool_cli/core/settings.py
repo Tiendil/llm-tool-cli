@@ -50,9 +50,10 @@ def initialize(
 ) -> None:
     """Set application identity and project configuration options before parsing commands.
 
-    Project scopes call the optional validator after schema validation and
-    before activating the project. Validators that require a specific model
-    should check its type before accessing application-specific fields.
+    The optional validator runs after schema validation. Loading an existing
+    project keeps it active during validation. Initialization validates the
+    starter before binding its project. Validators that require a specific
+    model should check its type before accessing application-specific fields.
     """
     value = StaticConfig(tool_name=name, config_filename=config_filename, config_validator=config_validator)
     if static_config.is_set():

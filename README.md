@@ -29,7 +29,7 @@ The library also provides reusable subcommands for applications to register:
 - `init` — Create project configuration from the application's template.
 - `version` — Print the installed version of the application's distribution.
 - `skill [DOCUMENT]` — Print packaged usage or other skill documentation supplied by the application.
-- `clean` — Remove owned disposable entries from an application-supplied cache.
+- `clean` — Clear the current project's cache. Use `--global` for shared data only or `--all` for the entire cache.
 
 ## Output protocols
 
@@ -104,13 +104,13 @@ Values can still be passed explicitly as function arguments.
 Shared configuration distinguishes three lifetimes:
 
 - **Application identity — `StaticConfig`.** Initialized before CLI parsing, it contains one canonical tool name and an optional default configuration filename.
-- **Command invocation — `RuntimeConfig`.** Contains the effective output protocol.
+- **Command invocation — `RuntimeConfig`.** Contains the effective output protocol and the selected cache root.
   The shared command context establishes it together with an independently bound output emitter.
-- **Selected project — `ProjectConfig`.** Contains the selected configuration path and the project directory derived from its parent.
-  Shared project preparation establishes this binding after successful configuration validation.
-  Commands that do not use a project need no project binding.
+- **Selected project — `ProjectConfig`.** Contains the configuration path and its parent directory.
+  Discovery or initialization establishes this binding. Commands that work without a project can skip it.
 
-The application's loaded settings remain separate from `ProjectConfig`, following the application's schema and defaults.
+Register `project_context()` with Typer's `context.with_resource()` to keep the project available through output delivery.
+Call `load_project_config()` only when you need the application's validated settings.
 
 Applications can define bindings for their own resources, such as caches or execution state, and choose the scope each resource needs.
 For example, an operation can make its execution state available only while that operation runs.
@@ -256,16 +256,15 @@ Use these extension points to adapt the library to your tool:
   [Depmesh](https://github.com/Tiendil/depmesh) uses custom logical cells to present grouped dependency lists as text and individual dependency records for automation.
 - **Custom output cells** — Reuse the standard formatters or specialize them, such as by subclassing `HumanOutputCell` and selecting it from a logical cell's human projection.
   Formatting stays separate from stream handling.
-- **Application-owned configuration** — Supply your own schema and defaults, then use shared project scopes to locate and validate configuration and expose the active project.
+- **Application-owned configuration** — Supply your own schema and defaults to load the active project's configuration.
   See the [configuration contract](specs/behavior/config.md).
 - **Scoped resources** — Add bindings for application-owned resources using the [scoping mechanism](#scoped-resources).
 - **Journal delivery** — Use `output.get().journal("Starting work").unwrap()` to report explicit progress.
   A journal-cell factory can add application context, and a journal processor can deliver records externally; the default processor performs no external delivery.
   [Donna](https://github.com/Tiendil/donna) supplies a factory that adds workflow execution context to journal cells.
-- **Tool storage and coordination** — `ToolCache` coordinates access to disposable entries and cleans up only owned data.
-  `ToolStateDirectory` provides persistent per-user state locations shared across projects, contained paths, and named locks.
-  Applications own cache selection, payload semantics, and operation policies and lifetimes.
-  Process-coordination files are separate from project configuration and dependency lockfiles; their existence does not indicate a held lock.
-  See the [storage boundaries](specs/architecture/modules_layout.md#cache-storage), [location rules](specs/behavior/paths.md#tool-storage-locations), and [cache-clean command contract](specs/behavior/cli.md#cache-cleanup-command).
+- **[Disposable cache](specs/behavior/cache.md)** — Your tool chooses the cache root and what to store per project or globally.
+  `ToolCache` coordinates access and removes only entries it owns. Keep the cache separate from project files and persistent state.
+- **[Persistent state and locks](specs/architecture/modules_layout.md#tool-state-directories)** — `ToolStateDirectory` provides contained paths and named locks in the user's state directory.
+  Your tool decides what to lock and for how long. Coordination files are separate from dependency lockfiles and can remain after a lock is released.
 
 See the [specification index](specs/intro.md) for the complete contracts, including [CLI support](specs/behavior/cli.md) and [project paths](specs/behavior/paths.md).

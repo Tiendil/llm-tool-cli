@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from platformdirs.windows import Windows
 from pytest_mock import MockerFixture
 
 from llm_tool_cli.core.entities import ToolName
@@ -27,6 +28,18 @@ class TestResolveCacheRoot:
         assert resolve_cache_root(ToolName("sample"), None, cwd=tmp_path).unwrap() == selected
         assert discover.call_args.args == ("sample",)
         assert not selected.exists()
+
+    def test_windows_default_cache_is_separate_from_project_state(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        mocker.patch("platformdirs.PlatformDirs", Windows)
+        mocker.patch("platformdirs.windows.get_win_folder", return_value=str(tmp_path))
+        name = ToolName("sample")
+
+        state = ToolStateDirectory.for_tool(name).unwrap()
+        cache = resolve_cache_root(name, None, cwd=tmp_path).unwrap()
+
+        assert state.root == tmp_path / "sample"
+        assert cache == tmp_path / "sample" / "Cache"
+        assert not state.root.exists()
 
     @pytest.mark.parametrize("discovery", [OSError("unavailable"), RuntimeError("unavailable"), Path("relative")])
     def test_falls_back_to_home_when_discovery_is_unavailable(

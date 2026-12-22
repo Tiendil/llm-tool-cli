@@ -1,20 +1,17 @@
 """Project operation coordination built on generic tool-state directories."""
 
-import hashlib
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.result import Err, Result
-from llm_tool_cli.paths import PathInput, ProjectRootPath, ResolvedProjectPath
+from llm_tool_cli.paths import PathInput, ProjectRootPath, ResolvedProjectPath, path_hash
 from llm_tool_cli.tool_state.directory import ToolStateDirectory
 
 
 def _relative_lock_path(project_root: ProjectRootPath) -> PathInput:
-    identity = hashlib.sha256(os.fsencode(os.path.normcase(str(project_root)))).hexdigest()
-    return PathInput(Path("projects") / identity / "operation.lock")
+    return PathInput(Path("projects") / path_hash(project_root) / "operation.lock")
 
 
 def project_lock_path(state: ToolStateDirectory, project_root: ProjectRootPath) -> Result[ResolvedProjectPath]:

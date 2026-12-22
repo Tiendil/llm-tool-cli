@@ -1,3 +1,5 @@
+import hashlib
+import os
 from pathlib import Path
 
 import pydantic
@@ -6,9 +8,11 @@ from pytest_mock import MockerFixture
 
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.paths import (
+    PathSegment,
     ProjectRootPath,
     RelativeProjectPath,
     normalize_path,
+    path_hash,
     project_path_id_from_filesystem,
     project_path_id_from_resolved,
     resolve_inside_project,
@@ -626,6 +630,26 @@ class TestResolveProjectRoot:
 
         with pytest.raises(ValueError, match="unexpected failure"):
             resolve_project_root(tmp_path)
+
+
+class TestPathHash:
+    def test_hashes_the_normalized_filesystem_bytes_without_filesystem_access(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        path = (tmp_path / "Проект A" / "data.toml").resolve()
+        mocker.patch.object(Path, "resolve", side_effect=AssertionError("unexpected path resolution"))
+        mocker.patch.object(Path, "stat", side_effect=AssertionError("unexpected filesystem access"))
+
+        digest = path_hash(path)
+
+        assert isinstance(digest, PathSegment)
+        assert digest == hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()
+
+    def test_distinguishes_paths_with_the_same_name(self, tmp_path: Path) -> None:
+        first = (tmp_path / "first" / "data.toml").resolve()
+        second = (tmp_path / "second" / "data.toml").resolve()
+
+        assert path_hash(first) != path_hash(second)
 
 
 class TestValidateNoSymlinks:

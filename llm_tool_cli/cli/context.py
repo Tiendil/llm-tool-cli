@@ -36,7 +36,7 @@ class CommandContext:
 
     @property
     def config_input(self) -> ProjectConfigPath | None:
-        """Unresolved CLI input for configuration loading or creation."""
+        """Unresolved CLI input for project discovery or creation."""
         return self._context.find_root().params.get("config_path")
 
     @property

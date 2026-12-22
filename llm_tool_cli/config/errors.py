@@ -21,7 +21,7 @@ class InternalError(core_errors.InternalError):
 
 
 class ConfigFilenameNotSet(InternalError):
-    message_template = "Project setup requires a configuration filename in static settings."
+    message_template = "Project initialization requires a configuration filename in static settings."
 
 
 class InvalidVersionDeclaration(InternalError):
@@ -52,7 +52,7 @@ class DiscoveryFailed(EnvironmentError):
 
 
 class NotFound(EnvironmentError):
-    """No configuration file was found in the search directory or its parents."""
+    """The explicit path or upward search did not identify a configuration file."""
 
     code: str = "config_not_found"
 

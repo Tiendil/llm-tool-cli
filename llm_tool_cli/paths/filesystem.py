@@ -1,5 +1,7 @@
 """Filesystem resolution and containment of project paths."""
 
+import hashlib
+import os
 import stat
 from pathlib import Path
 from typing import Annotated, NewType
@@ -7,6 +9,7 @@ from typing import Annotated, NewType
 import pydantic
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.paths.entities import PathSegment
 from llm_tool_cli.paths.errors import InvalidProjectPath, PathResolutionFailed
 from llm_tool_cli.paths.normalization import ProjectPathId, normalize_project_path_id, project_path_parts
 
@@ -129,6 +132,12 @@ def resolve_project_root(root: Path) -> Result[ProjectRootPath]:
         return Ok(ProjectRootPath(root.resolve()))
     except (OSError, RuntimeError) as error:
         return Err([PathResolutionFailed(path=str(root), reason=str(error)).with_cause(error)])
+
+
+def path_hash(path: Path) -> PathSegment:
+    """Hash a caller-resolved absolute path without accessing the filesystem."""
+    normalized = os.path.normcase(str(path))
+    return PathSegment(hashlib.sha256(os.fsencode(normalized)).hexdigest())
 
 
 def _validate_no_symlinks(path: Path, root: ProjectRootPath) -> Result[None]:  # noqa: CCR001
