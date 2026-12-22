@@ -7,10 +7,14 @@ from llm_tool_cli.core import settings
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
 from llm_tool_cli.output.journal import JournalProcessor, NoopJournalProcessor
+from llm_tool_cli.protocol import AggregationKey
 from llm_tool_cli.protocol import Protocol as OutputProtocol
+from llm_tool_cli.protocol.errors import InvalidMerge
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.journal import JournalCell
 from llm_tool_cli.protocol.output_cells.base import RenderContext
+
+type _AggregationGroup = tuple[type[LogicCell], AggregationKey]
 
 
 class JournalCellFactory(Protocol):
@@ -39,7 +43,15 @@ output = ContextValue[OutputEmitter]("output")
 class StreamOutputEmitter:
     """Deliver journals now, then buffered results and warnings at finalization."""
 
-    __slots__ = ("_cells", "_warnings", "_stream", "_journal_failed", "journal_processor", "journal_factory")
+    __slots__ = (
+        "_cells",
+        "_aggregation_index",
+        "_warnings",
+        "_stream",
+        "_journal_failed",
+        "journal_processor",
+        "journal_factory",
+    )
 
     def __init__(
         self,
@@ -54,6 +66,7 @@ class StreamOutputEmitter:
         # A processor failure disables forwarding for this emitter's lifetime.
         self._journal_failed = False
         self._cells: list[LogicCell] = []
+        self._aggregation_index: dict[_AggregationGroup, int] = {}
         self._warnings: list[LogicCell] = []
 
     def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> Result[None]:
@@ -64,6 +77,10 @@ class StreamOutputEmitter:
 
     @unwrap_to_error
     def emit(self, cells: list[LogicCell]) -> Result[None]:  # noqa: CCR001
+        """Submit in order and stop at the first failure.
+
+        Earlier cells remain accepted. Retrying the whole list can count them twice.
+        """
         for cell in cells:
             if cell.is_journal and not self._journal_failed:
                 processed = self.journal_processor.process(cell.to_journal_record())
@@ -75,17 +92,36 @@ class StreamOutputEmitter:
             elif cell.is_journal:
                 self._write([cell])
             else:
-                self._cells.append(cell)
+                self._buffer(cell)
         return Ok(None)
+
+    def _buffer(self, cell: LogicCell) -> None:
+        key = cell.aggregation_key()
+        if key is None:
+            self._cells.append(cell)
+            return
+
+        group = (type(cell), key)
+        index = self._aggregation_index.get(group)
+        if index is None:
+            self._aggregation_index[group] = len(self._cells)
+            self._cells.append(cell)
+            return
+
+        merged = self._cells[index].merge(cell).unwrap()
+        if type(merged) is not type(cell) or merged.aggregation_key() != key or merged.is_warning or merged.is_journal:
+            raise InvalidMerge(details={"cell_type": type(cell).__name__})
+        self._cells[index] = merged
 
     def flush(self) -> None:
         cells = [*self._cells, *self._warnings]
-        self._cells.clear()
+        self.discard()
         self._warnings.clear()
         self._write(cells)
 
     def discard(self) -> None:
         self._cells.clear()
+        self._aggregation_index.clear()
 
     def _write(self, cells: list[LogicCell]) -> None:
         if not cells:

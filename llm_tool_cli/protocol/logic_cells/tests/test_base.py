@@ -1,7 +1,7 @@
 import pytest
 
 from llm_tool_cli.protocol import Protocol
-from llm_tool_cli.protocol.errors import JournalConversionUnsupported
+from llm_tool_cli.protocol.errors import JournalConversionUnsupported, MergeUnsupported
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.output_cells import AutomationOutputCell, HumanOutputCell
 from llm_tool_cli.protocol.output_cells.base import OutputCell
@@ -21,6 +21,17 @@ class ExampleLogicCell(LogicCell):
 
 
 class TestLogicCell:
+    def test_aggregation_key__defaults_to_no_aggregation(self) -> None:
+        assert ExampleLogicCell(items=("first",)).aggregation_key() is None
+
+    def test_merge__unsupported_merge_identifies_the_concrete_cell(self) -> None:
+        cell = ExampleLogicCell(items=("first",))
+
+        with pytest.raises(MergeUnsupported) as caught:
+            cell.merge(cell)
+
+        assert caught.value.details["cell_type"] == "ExampleLogicCell"
+
     def test_to_journal_record__unsupported_conversion_is_explicit(self) -> None:
         cell = ExampleLogicCell(items=("first", "second"))
 

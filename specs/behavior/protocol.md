@@ -166,6 +166,19 @@ Supported journal/warning defaults MUST be independently overridable.
 Disabling flags MUST reroute rather than suppress cells.
 Flags MUST NOT serialize.
 
+The stream emitter MUST keep warnings, journals and cells without an aggregation key separate.
+Two ordinary cells match when they have the same concrete type and both supply the same key.
+When a match arrives, the emitter MUST apply the pending cell's merge rule immediately.
+The result MUST keep the first cell's position in every protocol.
+A flush or discard MUST start a new batch.
+
+For example, a search tool finds two matches in `a.py`, one in `b.py`, then three more in `a.py`.
+If it groups counts by file, it reports five for `a.py` followed by one for `b.py`.
+
+A merge MUST leave both inputs unchanged.
+Attempting a merge without a rule or changing the cell's type, key or delivery flags MUST raise an internal error.
+If a merge reports an expected failure, the emitter MUST stop that submission, keep earlier results and return the errors unchanged.
+
 Cells MAY prohibit journaling; generic content cells MUST do so.
 Enabling prohibited delivery MUST fail construction; unsupported conversion MUST raise internally, never derive messages from rendered content.
 
@@ -197,7 +210,7 @@ Flush MUST NOT repeat processing.
 Ordering MUST hold within immediate journals, ordinary buffers, and warnings; journals MAY overtake earlier buffered results.
 Flush MUST render the complete final batch before writing, clear consumed buffers, and flush the stream.
 Every cell in a batch MUST use the same protocol and tool name selected at the start of rendering.
-Output MUST preserve submission order and each projection's cell order.
+Output MUST preserve submission order after aggregation and each projection's cell order.
 Cell positions and totals MUST describe the complete flattened sequence.
 Batch text MUST preserve each cell's UTF-8 output without added separators.
 

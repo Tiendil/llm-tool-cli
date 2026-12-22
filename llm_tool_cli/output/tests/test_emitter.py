@@ -1,6 +1,7 @@
 import io
 import json
 import sys
+from typing import Self
 
 import pytest
 from pytest_mock import MockerFixture
@@ -13,14 +14,17 @@ from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.core.settings import StaticConfig, static_config
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter
-from llm_tool_cli.protocol import Protocol
+from llm_tool_cli.protocol import AggregationKey, Protocol
+from llm_tool_cli.protocol.errors import InvalidMerge
 from llm_tool_cli.protocol.journal import JournalRecord
 from llm_tool_cli.protocol.logic_cells import ContentCell, EnvironmentErrorCell
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.journal import JournalCell
+from llm_tool_cli.protocol.logic_cells.uniform import UniformCell
 from llm_tool_cli.protocol.logic_cells.warning import WarningCell
 from llm_tool_cli.protocol.output_cells import HumanOutputCell
 from llm_tool_cli.protocol.output_cells.base import OutputCell, RenderContext
+from llm_tool_cli.protocol.tests.helpers import cell_payloads
 
 __all__ = ["isolated_settings", "project_static_settings", "runtime_settings"]
 pytestmark = pytest.mark.usefixtures("project_static_settings", "runtime_settings")
@@ -57,7 +61,158 @@ class PositionedLogicCell(LogicCell):
         return []
 
 
+class GroupedCell(UniformCell):
+    group: tuple[str, ...] = ()
+    text: str
+
+    def aggregation_key(self) -> AggregationKey:
+        return AggregationKey(self.group)
+
+    def merge(self, other: Self) -> Result[Self]:
+        return Ok(self.replace(text=f"{self.text} + {other.text}"))
+
+    def to_journal_record(self) -> JournalRecord:
+        return JournalRecord(message=self.text)
+
+    def _render(self, cell_type: type[OutputCell]) -> OutputCell:
+        return cell_type.build_markdown(kind="item", content=self.text)
+
+
+class UniqueCell(GroupedCell):
+    def merge(self, other: Self) -> Result[Self]:
+        return Ok(self)
+
+
 class TestStreamOutputEmitter:
+    def test_emit__keeps_identical_unkeyed_cells(self) -> None:
+        stream = io.StringIO()
+        emitter = StreamOutputEmitter(stream=stream)
+        cell = ContentCell(kind="item", media_type="text/plain", content="same")
+
+        emitter.emit([cell, cell]).unwrap()
+        emitter.flush()
+
+        assert stream.getvalue() == "same\n\nsame\n\n"
+
+    @pytest.mark.parametrize("protocol", list(Protocol))
+    def test_emit__merges_by_exact_class_and_key_at_first_position_across_calls(self, protocol: Protocol) -> None:
+        stream = io.StringIO()
+        emitter = StreamOutputEmitter(stream=stream)
+        first = GroupedCell(text="first")
+        other = GroupedCell(group=("other",), text="separate")
+        once = UniqueCell(text="once")
+
+        emitter.emit([first, other, once, first.replace(text="second")]).unwrap()
+        emitter.emit([once.replace(text="ignored"), first.replace(text="third")]).unwrap()
+        assert not stream.getvalue()
+        with runtime_config.scope(runtime_config.get().replace(protocol=protocol)):
+            emitter.flush()
+
+        expected = ["first + second + third", "separate", "once"]
+        text = stream.getvalue()
+        if protocol == Protocol.automation:
+            assert cell_payloads([json.loads(line) for line in text.splitlines()]) == [
+                {"content": item} for item in expected
+            ]
+        elif protocol == Protocol.llm:
+            assert text.count(" BEGIN--\n") == len(expected)
+            assert [line for line in text.splitlines() if line in expected] == expected
+        else:
+            assert text == "".join(f"{item}\n\n" for item in expected)
+        assert first.text == "first"
+
+    @pytest.mark.parametrize("discard", [False, True], ids=["flush", "discard"])
+    def test_emit__starts_fresh_groups_after_the_previous_batch(self, discard: bool) -> None:
+        stream = io.StringIO()
+        emitter = StreamOutputEmitter(stream=stream)
+        emitter.emit([GroupedCell(text="first"), GroupedCell(text="second")]).unwrap()
+        if discard:
+            emitter.discard()
+        else:
+            emitter.flush()
+
+        emitter.emit([GroupedCell(text="third"), GroupedCell(text="fourth")]).unwrap()
+        emitter.flush()
+
+        prefix = "" if discard else "first + second\n\n"
+        assert stream.getvalue() == prefix + "third + fourth\n\n"
+
+    def test_emit__only_ordinary_cells_participate_in_aggregation(self) -> None:
+        stream = io.StringIO()
+        processor = RecordingProcessor()
+        emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
+        ordinary = GroupedCell(text="result")
+        warning = GroupedCell(text="warning", is_warning=True)
+        journal = GroupedCell(text="progress", is_journal=True)
+        both = GroupedCell(text="both", is_journal=True, is_warning=True)
+
+        emitter.emit([ordinary, warning, journal, both, journal, both, warning, ordinary]).unwrap()
+        assert stream.getvalue() == "progress\n\nprogress\n\n"
+        emitter.flush()
+
+        assert [record.message for record in processor.records] == ["progress", "both", "progress", "both"]
+        assert stream.getvalue() == "progress\n\nprogress\n\nresult + result\n\nwarning\n\nboth\n\nboth\n\nwarning\n\n"
+
+    @pytest.mark.parametrize(
+        "errors",
+        [
+            [],
+            [EnvironmentError(code="first", message="First"), EnvironmentError(code="second", message="Second")],
+        ],
+    )
+    def test_emit__merge_failure_retains_the_buffer_and_skips_remaining_cells(
+        self, mocker: MockerFixture, errors: list[EnvironmentError]
+    ) -> None:
+        stream = io.StringIO()
+        processor = RecordingProcessor()
+        emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
+        emitter.emit([GroupedCell(text="first"), GroupedCell(text="second")]).unwrap()
+        mocker.patch.object(GroupedCell, "merge", return_value=Err(errors))
+
+        result = emitter.emit(
+            [
+                GroupedCell(group=("other",), text="accepted"),
+                GroupedCell(text="rejected"),
+                JournalCell(message="skipped"),
+                GroupedCell(group=("last",), text="skipped"),
+            ]
+        )
+
+        assert result.unwrap_err() == errors
+        assert not processor.records
+        assert not stream.getvalue()
+        emitter.flush()
+        assert stream.getvalue() == "first + second\n\naccepted\n\n"
+
+    @pytest.mark.parametrize(
+        "merged",
+        [
+            GroupedCell(group=("changed",), text="invalid"),
+            UniqueCell(text="invalid"),
+            GroupedCell(text="invalid", is_journal=True),
+            GroupedCell(text="invalid", is_warning=True),
+        ],
+        ids=["changed-key", "changed-class", "journal", "warning"],
+    )
+    def test_emit__rejects_a_merge_that_changes_the_group(self, mocker: MockerFixture, merged: GroupedCell) -> None:
+        stream = io.StringIO()
+        emitter = StreamOutputEmitter(stream=stream)
+        mocker.patch.object(GroupedCell, "merge", return_value=Ok(merged))
+
+        with pytest.raises(InvalidMerge) as caught:
+            emitter.emit([GroupedCell(text="first"), GroupedCell(text="second")])
+
+        assert caught.value.details["cell_type"] == "GroupedCell"
+        emitter.flush()
+        assert stream.getvalue() == "first\n\n"
+
+    def test_emit__propagates_unexpected_merge_failures(self, mocker: MockerFixture) -> None:
+        emitter = StreamOutputEmitter(stream=io.StringIO())
+        mocker.patch.object(GroupedCell, "merge", side_effect=ValueError("broken merge"))
+
+        with pytest.raises(ValueError, match="broken merge"):
+            emitter.emit([GroupedCell(text="first"), GroupedCell(text="second")])
+
     @pytest.mark.parametrize(
         "protocol, actor", [(Protocol.human, "human"), (Protocol.llm, "agent"), (Protocol.automation, "automation")]
     )

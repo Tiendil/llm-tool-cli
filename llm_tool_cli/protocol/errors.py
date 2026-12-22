@@ -1,4 +1,4 @@
-"""Internal failures in output protocol construction and formatting."""
+"""Internal failures in output cell construction, aggregation and formatting."""
 
 from typing import ClassVar
 
@@ -19,3 +19,13 @@ class UnsupportedFormatterMode(InternalError):
 
 class JournalConversionUnsupported(InternalError):
     message_template: ClassVar[str] = "Cell '{cell_type}' does not support journal conversion."
+
+
+class MergeUnsupported(InternalError):
+    message_template: ClassVar[str] = "Cell '{cell_type}' does not implement merge()."
+
+
+class InvalidMerge(InternalError):
+    message_template: ClassVar[str] = (
+        "Merging '{cell_type}' must preserve the concrete cell type, aggregation key and delivery flags."
+    )

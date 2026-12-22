@@ -252,8 +252,10 @@ python example.py -p automation greet Ada
 
 Use these extension points to adapt the library to your tool:
 
-- **Custom logical cells** — Extend `LogicCell` to give protocols different presentations, or use `ContentCell` when they can share a payload.
+- **Custom logical cells** — Extend [`LogicCell`](llm_tool_cli/protocol/logic_cells/base.py) to give protocols different presentations, or use `ContentCell` when they can share a payload.
   [Depmesh](https://github.com/Tiendil/depmesh) uses custom logical cells to present grouped dependency lists as text and individual dependency records for automation.
+- **Combining results** — A search tool can scan a file in chunks and still report one match count per file.
+  Use `aggregation_key()` to group results by file and `merge()` to add up the counts.
 - **Custom output cells** — Reuse the standard formatters or specialize them, such as by subclassing `HumanOutputCell` and selecting it from a logical cell's human projection.
   Formatting stays separate from stream handling.
 - **Application-owned configuration** — Supply your own schema and defaults to load the active project's configuration.
