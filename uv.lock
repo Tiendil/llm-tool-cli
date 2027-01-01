@@ -545,7 +545,7 @@ wheels = [
 
 [[package]]
 name = "llm-tool-cli"
-version = "0.3.17"
+version = "0.3.18"
 source = { editable = "." }
 dependencies = [
     { name = "filelock" },
