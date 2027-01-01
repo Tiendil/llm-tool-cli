@@ -356,7 +356,8 @@ Emitters MUST support:
 - flushing.
 - discarding pending ordinary results while retaining warnings.
 
-Submission and journaling MUST return shared results.
+Cell submission MUST return a shared result so callers can handle failed merges.
+Explicit message journaling MUST return `None`.
 
 Emitters MUST accept a consumer factory for explicit message journaling, defaulting to the shared journal cell.
 The factory MUST receive message and actor and return a shared journal-cell subtype.
@@ -388,7 +389,8 @@ Journal processors MUST consume records and return shared results independently 
 Journal configuration MUST accept an optional `CommandTemplate` and create the corresponding processor.
 The command processor MUST use `subprocesses` to substitute values from the record dictionary and run the command.
 Emitters MUST accept a processor, default to no-op, and privately remember failed processing.
-Failure MUST bypass subsequent conversion/processing without altering console routing, including after flush/discard; CLI MUST NOT infer state from error classes.
+The stream emitter MUST handle failed processor results for both submission and explicit journaling under the [output delivery contract](../behavior/protocol.md#output-delivery).
+The CLI MUST NOT infer processor state from error classes.
 `output.errors` MUST own command configuration/execution failures.
 
 Logic cells MUST carry independently overridable journal/warning flags, defaulting false and excluded from serialization.

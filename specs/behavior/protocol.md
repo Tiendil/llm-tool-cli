@@ -202,8 +202,13 @@ Omitted actors MUST become `agent` for LLM and protocol name otherwise; explicit
 
 Successful processing MUST immediately output journals, except journal+warning cells MUST wait with final warnings.
 Default no-op processing MUST succeed without effects and MUST NOT suppress console output.
-Failure MUST block the affected cell and remaining cells in that submission, propagating the exact failed result regardless of error types or empty error lists.
-Thereafter the emitter MUST skip conversion/processing for its lifetime, retaining immediate journal/deferred warning routing.
+
+Explicit message journaling MUST return no value.
+For both explicit messages and directly submitted journal cells, a failed processor result MUST NOT fail submission or interrupt console delivery.
+The stream emitter MUST queue one warning that forwarding has stopped, even when the processor returns an empty error list.
+If the processor reports errors, the warning MUST include the first error's message on the same line.
+The emitter MUST deliver the affected cell and the rest of the submission normally.
+It MUST skip further journal conversion and processing for its lifetime.
 Flush/discard MUST NOT reset failure; other emitters MUST have independent state.
 Flush MUST NOT repeat processing.
 
@@ -240,6 +245,8 @@ The processor MUST replace each reference once and pass other arguments unchange
 It MUST convert nulls to empty arguments, dates and times to ISO strings, and other values to strings.
 Destination processors MAY format those values without mutating records.
 
+When loading journal configuration, the library MUST reject an empty command or executable, arguments containing NUL and malformed field references.
+Field availability and substituted values depend on the record and MUST be checked when forwarding it.
 The processor MUST report the following configuration errors before execution.
 
 - An empty command or executable.
@@ -248,3 +255,7 @@ The processor MUST report the following configuration errors before execution.
 
 OS execution failures/nonzero exits MUST return a distinct command-execution diagnostic with command, available return code, and diagnostic details.
 Successful subprocess stdout MUST NOT be copied to console.
+
+**Example:** A valid command refers to `$task_id`, but a progress record has no such field.
+The processor reports the missing field without running the command.
+The emitter displays the progress message, stops forwarding and delivers one warning after the command's results or errors.

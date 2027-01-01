@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -10,6 +11,8 @@ import typer
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
+from llm_tool_cli.cli.application import create_app
+from llm_tool_cli.cli.context import command_context
 from llm_tool_cli.cli.errors import InvalidArguments
 from llm_tool_cli.cli.handling import handle_command_errors, report_errors_and_exit
 from llm_tool_cli.core.entities import ToolName
@@ -19,12 +22,14 @@ from llm_tool_cli.core.settings import initialize
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter, output
 from llm_tool_cli.output.errors import JournalCommandFailed
+from llm_tool_cli.output.journal import CommandJournalProcessor
 from llm_tool_cli.paths import CacheRootPath
 from llm_tool_cli.protocol import Protocol
+from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
 from llm_tool_cli.protocol.logic_cells import ContentCell
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
-from llm_tool_cli.protocol.logic_cells.journal import JournalCell
 from llm_tool_cli.protocol.logic_cells.warning import WarningCell
+from llm_tool_cli.protocol.tests.helpers import assert_error_cells
 from llm_tool_cli.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.tool_cache import ToolCache
 
@@ -107,30 +112,33 @@ class TestReportErrorsAndExit:
         assert [error.as_record() for error in failures] == original
 
     @pytest.mark.parametrize("reverse", [False, True])
-    @pytest.mark.parametrize(
-        "delivery_failure",
-        [
-            JournalCommandFailed(command=["tool"], returncode=None, details="unavailable"),
-            EnvironmentError(code="custom_failure", message="unavailable"),
-        ],
-    )
-    def test_failed_emitter_is_not_retried_when_reporting_mixed_errors(
-        self, mocker: MockerFixture, reverse: bool, delivery_failure: EnvironmentError
+    def test_journal_processor_errors_do_not_change_the_command_error_or_exit(
+        self, mocker: MockerFixture, reverse: bool
     ) -> None:
         initialize(name=ToolName("test"))
-        processor = mocker.Mock()
-        processor.process.return_value = Err([delivery_failure])
-        stream = io.StringIO()
-        emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
-        failed = emitter.emit([JournalCell(message="failed event")])
-        errors: EnvironmentErrors = [InvalidArguments(reason="original"), *failed.unwrap_err()]
+        errors: EnvironmentErrors = [
+            JournalCommandFailed(command=["tool"], returncode=None, details="unavailable"),
+            EnvironmentError(code="custom_failure", message="failed to forward"),
+        ]
         if reverse:
             errors.reverse()
-        with pytest.raises(typer.Exit):
-            report_errors_and_exit(errors, protocol=Protocol.automation, emitter=emitter)
-        assert [json.loads(line)["code"] for line in stream.getvalue().splitlines()] == [
-            error.code for error in errors
-        ]
+        processor = mocker.Mock()
+        processor.process.return_value = Err(errors)
+        stream = io.StringIO()
+        emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
+        emitter.emit([WarningCell(message="retained", is_journal=True)]).unwrap()
+        failure = InvalidArguments(reason="original")
+
+        with pytest.raises(typer.Exit) as caught:
+            report_errors_and_exit([failure], protocol=Protocol.automation, emitter=emitter)
+
+        assert caught.value.exit_code == failure.cli_exit_code
+        error, warning, retained = [json.loads(line) for line in stream.getvalue().splitlines()]
+        assert_error_cells([error], [failure])
+        assert warning["type"] == "warning"
+        assert errors[0].format_message() in warning["message"]
+        assert errors[1].format_message() not in warning["message"]
+        assert retained["message"] == "retained"
         processor.process.assert_called_once()
 
     @pytest.mark.parametrize("protocol", list(Protocol))
@@ -187,6 +195,39 @@ class TestReportErrorsAndExit:
 
 
 class TestHandleCommandErrors:
+    @pytest.mark.parametrize("fails", [False, True])
+    def test_journal_command_failure_preserves_the_command_outcome(self, fails: bool) -> None:
+        initialize(name=ToolName("test"))
+        app = create_app(help="Exercise journal forwarding.")
+        script = r"raise SystemExit('destination offline\nError: connection refused')"
+        processor = CommandJournalProcessor([sys.executable, "-c", script])
+        error = InvalidArguments(reason="invalid selection")
+
+        @app.command()
+        def show(context: typer.Context) -> None:
+            with command_context(context):
+                context.with_resource(output.scope(StreamOutputEmitter(journal_processor=processor)))
+                output.get().journal("progress")
+                output.get().emit([operation_succeeded("done")]).unwrap()
+                if fails:
+                    Err([error]).unwrap()
+
+        result = CliRunner().invoke(app, ["-p", "automation", "show"])
+
+        assert result.exit_code == (error.cli_exit_code if fails else 0), result.exception
+        assert not result.stderr
+        event, outcome, warning = [json.loads(line) for line in result.stdout.splitlines()]
+        assert event["message"] == "progress"
+        if fails:
+            assert_error_cells([outcome], [error])
+        else:
+            assert outcome["type"] == "operation_succeeded"
+            assert outcome["content"] == "done"
+        assert warning["type"] == "warning"
+        (message,) = warning["message"].splitlines()
+        assert "destination offline" in message
+        assert "Error: connection refused" in message
+
     def test_success_continues_without_output_or_exit(self, capsys: pytest.CaptureFixture[str]) -> None:
         with handle_command_errors(protocol=Protocol.llm):
             value = Ok("completed").unwrap()

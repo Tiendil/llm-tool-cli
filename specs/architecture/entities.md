@@ -129,7 +129,7 @@ Shared journal-record boundary entities MUST be constructed from cell data indep
 Journal-capable cells MUST define semantic summaries; generic content cells MUST prohibit journaling.
 Consumer execution ids MUST remain consumer-owned structured journal attributes.
 CLI initialization MUST establish delivery and protocol; the shared emitter MUST buffer and deliver cells.
-Expected failures MUST remain structured failed-result errors until the CLI error boundary.
+Expected failures MUST remain structured failed-result errors until the CLI error boundary unless a caller applies [documented recovery](./errors.md#results).
 Generic acknowledgements and prepared documents MAY use shared content cells.
 
 ## Data structure conventions

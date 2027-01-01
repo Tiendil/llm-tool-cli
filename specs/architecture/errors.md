@@ -221,7 +221,8 @@ The shared CLI handling boundary MUST own validated unwrap-error recovery, order
 The shared CLI boundary MUST emit ordinary error cells without enabling journal delivery or invoking journal factories.
 The emitter MUST retain journal-processing failure state based on the processor's failed result, independently of the returned error types, and skip further journal processing for its lifetime.
 The CLI MUST NOT classify reported error types to infer that state.
-Journal-processing failures MUST follow the same error-reporting path without further journal processing.
+The stream emitter MUST turn a failed journal processor result into a warning under the [output delivery contract](../behavior/protocol.md#output-delivery).
+This recovery MUST NOT apply to configuration loading, ordinary cell merges or unexpected exceptions.
 Consumers MUST retain their runtime cleanup responsibilities without keeping resources alive solely for shared error reporting.
 Warnings alone MUST NOT cause a non-zero CLI exit code.
 

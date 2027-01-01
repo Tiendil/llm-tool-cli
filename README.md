@@ -61,7 +61,7 @@ Submission and delivery happen at different times:
 
 - Ordinary results wait for successful command completion or an explicit `flush()`; projection and formatting happen at delivery.
 - Warnings are collected in submission order and delivered after results, or after reported errors when execution fails.
-- Progress journal cells are processed when submitted and emitted immediately on success, so they can appear before results submitted earlier.
+- Progress journal cells appear immediately, so they can precede results submitted earlier.
   Use journal messages to keep agents informed about progress during long operations, while final results are still pending.
 
 The [output contract](specs/behavior/protocol.md) describes the complete flow and delivery rules.
@@ -266,9 +266,12 @@ Use these extension points to adapt the library to your tool:
 - **Application-owned configuration** — Supply your own schema and defaults to load the active project's configuration.
   See the [configuration contract](specs/behavior/config.md).
 - **Scoped resources** — Add bindings for application-owned resources using the [scoping mechanism](#scoped-resources).
-- **Journal delivery** — Report progress with `output.get().journal("Starting work").unwrap()`.
+- **Journal delivery** — Report progress with `output.get().journal("Starting work")`.
   [Donna](https://github.com/Tiendil/donna) uses a custom journal factory to add workflow details.
   If `log-event` is on `PATH`, set `journal.cmd = ["log-event", "$message"]` in TOML to forward each message.
+  Malformed commands fail configuration loading.
+  If a record lacks a referenced field or the journal command fails, the emitter stops forwarding for the rest of the run and reports one warning after results or errors.
+  Console progress continues, including the message that triggered the failure.
   Inside `command_context`, bind the emitter after loading the [configuration](#reusable-configuration-elements).
 
   ```python

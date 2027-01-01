@@ -11,6 +11,7 @@ from llm_tool_cli.protocol import Protocol as OutputProtocol
 from llm_tool_cli.protocol.errors import InvalidMerge
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.journal import JournalCell
+from llm_tool_cli.protocol.logic_cells.warning import WarningCell
 from llm_tool_cli.protocol.output_cells.base import RenderContext
 from llm_tool_cli.runtime import runtime_config
 
@@ -28,7 +29,9 @@ class OutputEmitter(Protocol):
 
     def emit(self, cells: list[LogicCell]) -> Result[None]: ...  # noqa: E704
 
-    def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> Result[None]: ...  # noqa: E704
+    def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> None:
+        """Report progress without making the caller handle forwarding failures."""
+        ...
 
     def flush(self) -> None: ...  # noqa: E704
 
@@ -69,24 +72,23 @@ class StreamOutputEmitter:
         self._aggregation_index: dict[_AggregationGroup, int] = {}
         self._warnings: list[LogicCell] = []
 
-    def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> Result[None]:
+    def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> None:
+        """Report progress immediately. A forwarding failure queues one warning."""
         if actor_id is ...:
             protocol = runtime_config.get().protocol
             actor_id = "agent" if protocol == OutputProtocol.llm else protocol.value
-        return self.emit([self.journal_factory(message=message, actor_id=actor_id)])
+        # Only ordinary cells can fail to merge. Journal cells never merge.
+        self.emit([self.journal_factory(message=message, actor_id=actor_id)]).unwrap()
 
     @unwrap_to_error
-    def emit(self, cells: list[LogicCell]) -> Result[None]:  # noqa: CCR001
-        """Submit in order and stop at the first failure.
+    def emit(self, cells: list[LogicCell]) -> Result[None]:
+        """Submit in order and continue console delivery if journal forwarding fails.
 
-        Earlier cells remain accepted. Retrying the whole list can count them twice.
+        A failed merge stops submission. Retrying the whole list can count earlier cells twice.
         """
         for cell in cells:
-            if cell.is_journal and not self._journal_failed:
-                processed = self.journal_processor.process(cell.to_journal_record())
-                if processed.is_err():
-                    self._journal_failed = True
-                    return processed
+            if cell.is_journal:
+                self._forward_journal(cell)
             if cell.is_warning:
                 self._warnings.append(cell)
             elif cell.is_journal:
@@ -94,6 +96,19 @@ class StreamOutputEmitter:
             else:
                 self._buffer(cell)
         return Ok(None)
+
+    def _forward_journal(self, cell: LogicCell) -> None:
+        if self._journal_failed:
+            return
+        errors = self.journal_processor.process(cell.to_journal_record()).err()
+        if errors is None:
+            return
+
+        self._journal_failed = True
+        message = "External journal forwarding stopped for this run."
+        if errors:
+            message += " " + r"\n".join(errors[0].format_message().splitlines())
+        self._warnings.append(WarningCell(message=message))
 
     def _buffer(self, cell: LogicCell) -> None:
         key = cell.aggregation_key()

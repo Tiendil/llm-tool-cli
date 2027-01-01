@@ -11,7 +11,7 @@ class EnvironmentError(BaseEnvironmentError):
 class JournalCommandConfigInvalid(EnvironmentError):
     cli_exit_code: ClassVar[ExitCode] = ExitCode.configuration_error
     code: str = "journal_command_config_invalid"
-    message: str = "Journal command config is invalid: {error.details}"
+    message: str = "Cannot prepare the journal command for this record ({error.details})"
     ways_to_fix: list[str] = ["Use a nonempty executable and reference available record fields with $name."]
     argument: str
     details: str

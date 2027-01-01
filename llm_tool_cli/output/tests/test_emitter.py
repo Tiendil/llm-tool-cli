@@ -1,6 +1,8 @@
 import io
 import json
 import sys
+from collections.abc import Callable
+from pathlib import Path
 from typing import Self
 
 import pytest
@@ -13,6 +15,9 @@ from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.core.settings import StaticConfig, static_config
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter
+from llm_tool_cli.output.errors import JournalCommandConfigInvalid, JournalCommandFailed
+from llm_tool_cli.output.journal import JournalConfig
+from llm_tool_cli.output.tests.helpers import CollectingEmitter
 from llm_tool_cli.protocol import AggregationKey, Protocol
 from llm_tool_cli.protocol.errors import InvalidMerge
 from llm_tool_cli.protocol.journal import JournalRecord
@@ -221,7 +226,7 @@ class TestStreamOutputEmitter:
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
         with runtime_config.scope(runtime_config.get().replace(protocol=protocol)):
-            emitter.journal("  starting  ").unwrap()
+            emitter.journal("  starting  ")
         assert len(processor.records) == 1
         assert processor.records[0].message == "  starting  "
         assert processor.records[0].actor_id == actor
@@ -237,8 +242,8 @@ class TestStreamOutputEmitter:
 
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(stream=io.StringIO(), journal_factory=factory, journal_processor=processor)
-        emitter.journal("first", actor_id=actor).unwrap()
-        emitter.journal("second", actor_id=actor).unwrap()
+        emitter.journal("first", actor_id=actor)
+        emitter.journal("second", actor_id=actor)
         assert calls == [("first", actor), ("second", actor)]
         assert [record.message for record in processor.records] == ["1: first", "2: second"]
         assert [record.actor_id for record in processor.records] == [actor, actor]
@@ -252,27 +257,129 @@ class TestStreamOutputEmitter:
             [EnvironmentErrorCell(error=EnvironmentError(code="failed", message="failure"), is_journal=True)]
         ).unwrap()
 
-    def test_journal__processor_failure_propagates(self) -> None:
-        failure = EnvironmentError(code="forward_failed", message="delivery failed")
-        stream = io.StringIO()
-        emitter = StreamOutputEmitter(stream=stream, journal_processor=RecordingProcessor(Err([failure])))
-        assert emitter.journal("event").unwrap_err() == [failure]
-        assert not stream.getvalue()
-
-    @pytest.mark.parametrize("errors", [[], [EnvironmentError(code="custom_failure", message="unavailable")]])
-    def test_emit__processor_failure_disables_forwarding_but_preserves_console_routing(
-        self, errors: list[EnvironmentError]
+    def test_journal__collecting_emitter_receives_the_cell_without_a_return_value(
+        self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        processor = RecordingProcessor(Err(errors))
+        emitter = CollectingEmitter()
+        journal: Callable[[str], object] = emitter.journal
+
+        assert journal("starting") is None
+
+        (event,) = emitter.cells
+        assert isinstance(event, JournalCell)
+        assert event.message == "starting"
+        assert not capsys.readouterr().out
+
+    @pytest.mark.parametrize("field", ["$message", "$task_id"])
+    def test_journal__forwards_available_fields_and_warns_for_a_missing_field(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str
+    ) -> None:
+        target = tmp_path / "event.txt"
+        script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])"
+        config = JournalConfig(cmd=(sys.executable, "-c", script, str(target), field))
+        emitter = StreamOutputEmitter(journal_processor=config.processor())
+
+        emitter.journal("progress")
+        immediate = capsys.readouterr().out
+        assert "progress" in immediate and "Warning:" not in immediate
+        emitter.flush()
+
+        final = capsys.readouterr().out
+        if field == "$message":
+            assert target.read_text() == "progress"
+            assert not final
+        else:
+            assert not target.exists()
+            assert final.count("Warning:") == 1
+            assert "task_id" in final
+
+    def test_emit__command_failures_warn_once_and_preserve_the_submission(
+        self, capsys: pytest.CaptureFixture[str], mocker: MockerFixture
+    ) -> None:
+        first = JournalCommandFailed(command=["tool"], returncode=7, details="destination unavailable")
+        second = first.replace(details="second failure")
+        processor = RecordingProcessor(Err([first, second]))
+        emitter = StreamOutputEmitter(journal_processor=processor)
+        event = WarningCell(message="original warning", is_journal=True)
+        convert_later_event = mocker.spy(JournalCell, "to_journal_record")
+        with runtime_config.scope(runtime_config.get().replace(protocol=Protocol.automation)):
+            emitter.emit(
+                [
+                    WarningCell(message="earlier"),
+                    event,
+                    JournalCell(message="progress"),
+                    ContentCell(kind="result", media_type="text/plain", content="completed"),
+                ]
+            ).unwrap()
+            assert json.loads(capsys.readouterr().out)["message"] == "progress"
+            emitter.flush()
+            result, earlier, warning, original = cell_payloads(
+                [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+            )
+            assert result["content"] == "completed"
+            assert earlier["message"] == "earlier"
+            assert warning["type"] == "warning"
+            message = warning["message"]
+            assert isinstance(message, str)
+            assert "forwarding stopped" in message
+            assert first.details in message and second.details not in message
+            assert original["message"] == event.message
+
+        convert_later_event.assert_not_called()
+        assert [record.message for record in processor.records] == [event.message]
+
+    def test_emit__command_failure_does_not_hide_a_broken_stream(self, mocker: MockerFixture) -> None:
+        failure = JournalCommandFailed(command=["tool"], returncode=None, details="unavailable")
+        stream = io.StringIO()
+        mocker.patch.object(stream, "write", side_effect=BrokenPipeError("closed stream"))
+        emitter = StreamOutputEmitter(stream=stream, journal_processor=RecordingProcessor(Err([failure])))
+
+        with pytest.raises(BrokenPipeError, match="closed stream"):
+            emitter.journal("event")
+
+    def test_emit__unexpected_processor_exception_propagates(self, mocker: MockerFixture) -> None:
+        processor = RecordingProcessor()
+        mocker.patch.object(processor, "process", side_effect=RuntimeError("broken processor"))
         stream = io.StringIO()
         emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
+
+        with pytest.raises(RuntimeError, match="broken processor"):
+            emitter.journal("event")
+        emitter.flush()
+        assert not stream.getvalue()
+
+    @pytest.mark.parametrize(
+        "errors",
+        [
+            [],
+            [EnvironmentError(code="custom_failure", message="unavailable")],
+            [JournalCommandConfigInvalid(argument="$missing", details="unknown field")],
+            [
+                JournalCommandFailed(command=["tool"], returncode=7, details="unavailable"),
+                EnvironmentError(code="custom_failure", message="other failure"),
+            ],
+        ],
+    )
+    def test_emit__processor_failure_disables_forwarding_but_preserves_console_routing(
+        self, capsys: pytest.CaptureFixture[str], errors: list[EnvironmentError]
+    ) -> None:
+        processor = RecordingProcessor(Err(errors))
+        emitter = StreamOutputEmitter(journal_processor=processor)
         with runtime_config.scope(runtime_config.get().replace(protocol=Protocol.automation)):
-            assert emitter.journal("failed event").unwrap_err() == errors
+            emitter.emit([JournalCell(message="first event"), JournalCell(message="second event")]).unwrap()
+            assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == [
+                "first event",
+                "second event",
+            ]
             emitter.discard()
             emitter.flush()
-            assert not stream.getvalue()
+            warning = json.loads(capsys.readouterr().out)
+            assert warning["type"] == "warning"
+            assert "forwarding stopped" in warning["message"]
+            if errors:
+                assert errors[0].format_message() in warning["message"]
 
-            emitter.journal("later event").unwrap()
+            emitter.journal("later event")
             emitter.emit(
                 [
                     ContentCell(kind="result", media_type="text/plain", content="result"),
@@ -280,25 +387,24 @@ class TestStreamOutputEmitter:
                     JournalCell(message="last event"),
                 ]
             ).unwrap()
-            assert [json.loads(line)["message"] for line in stream.getvalue().splitlines()] == [
+            assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == [
                 "later event",
                 "last event",
             ]
             emitter.flush()
 
-        records = [json.loads(line) for line in stream.getvalue().splitlines()]
-        assert len(records) == 4
-        assert records[2]["content"] == "result"
-        assert records[3]["message"] == "warning"
-        assert [record.message for record in processor.records] == ["failed event"]
+        result, retained = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert result["content"] == "result"
+        assert retained["message"] == "warning"
+        assert [record.message for record in processor.records] == ["first event"]
 
     def test_emit__processor_failure_is_local_to_emitter(self) -> None:
         error = EnvironmentError(code="custom_failure", message="unavailable")
         processor = RecordingProcessor(Err([error]))
         first = StreamOutputEmitter(stream=io.StringIO(), journal_processor=processor)
         second = StreamOutputEmitter(stream=io.StringIO(), journal_processor=processor)
-        assert first.journal("first").unwrap_err() == [error]
-        assert second.journal("second").unwrap_err() == [error]
+        first.journal("first")
+        second.journal("second")
         assert [record.message for record in processor.records] == ["first", "second"]
 
     @pytest.mark.parametrize("journal", [False, True])
@@ -428,18 +534,6 @@ class TestStreamOutputEmitter:
         assert processor.records[0].message == "failure"
         assert processor.records[0].attributes == {"type": "error", "code": "failed"}
         assert "failure\nWay to fix: Retry." in capsys.readouterr().out
-
-    def test_emit__failure_stops_delivery_and_never_replays_processor(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        error = EnvironmentError(code="forward_failed", message="failed")
-        processor = RecordingProcessor(Err([error]))
-        emitter = StreamOutputEmitter(journal_processor=processor)
-        cell = JournalCell(message="failed event", is_warning=True)
-        assert emitter.emit([cell, WarningCell(message="unreached")]).unwrap_err() == [error]
-        emitter.flush()
-        assert not capsys.readouterr().out
-        assert processor.records == [cell.to_journal_record()]
 
     @pytest.mark.parametrize(
         ("items", "expected"),
