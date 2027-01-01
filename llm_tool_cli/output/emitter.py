@@ -21,7 +21,7 @@ type _AggregationGroup = tuple[type[LogicCell], AggregationKey]
 class JournalCellFactory(Protocol):
     __slots__ = ()
 
-    def __call__(self, *, message: str, actor_id: str | None) -> JournalCell: ...  # noqa: E704
+    def __call__(self, *, content: str, actor_id: str | None) -> JournalCell: ...  # noqa: E704
 
 
 class OutputEmitter(Protocol):
@@ -29,7 +29,7 @@ class OutputEmitter(Protocol):
 
     def emit(self, cells: list[LogicCell]) -> Result[None]: ...  # noqa: E704
 
-    def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> None:
+    def journal(self, content: str, *, actor_id: str | None | EllipsisType = ...) -> None:
         """Report progress without making the caller handle forwarding failures."""
         ...
 
@@ -72,13 +72,13 @@ class StreamOutputEmitter:
         self._aggregation_index: dict[_AggregationGroup, int] = {}
         self._warnings: list[LogicCell] = []
 
-    def journal(self, message: str, *, actor_id: str | None | EllipsisType = ...) -> None:
+    def journal(self, content: str, *, actor_id: str | None | EllipsisType = ...) -> None:
         """Report progress immediately. A forwarding failure queues one warning."""
         if actor_id is ...:
             protocol = runtime_config.get().protocol
             actor_id = "agent" if protocol == OutputProtocol.llm else protocol.value
         # Only ordinary cells can fail to merge. Journal cells never merge.
-        self.emit([self.journal_factory(message=message, actor_id=actor_id)]).unwrap()
+        self.emit([self.journal_factory(content=content, actor_id=actor_id)]).unwrap()
 
     @unwrap_to_error
     def emit(self, cells: list[LogicCell]) -> Result[None]:

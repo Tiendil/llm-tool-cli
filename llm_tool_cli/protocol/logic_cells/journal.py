@@ -4,8 +4,9 @@ import pydantic
 
 from llm_tool_cli.protocol.journal import JournalRecord
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
+from llm_tool_cli.protocol.output_cells import AutomationOutputCell
 from llm_tool_cli.protocol.output_cells.base import OutputCell, to_meta_value
-from llm_tool_cli.protocol.output_cells.journal import JournalAutomationOutputCell, JournalTextOutputCell
+from llm_tool_cli.protocol.output_cells.journal import JournalTextOutputCell
 
 
 class JournalCell(LogicCell):
@@ -14,21 +15,21 @@ class JournalCell(LogicCell):
     is_journal: bool = pydantic.Field(default=True, exclude=True)
     timestamp: datetime.datetime = pydantic.Field(default_factory=lambda: datetime.datetime.now(datetime.UTC))
     actor_id: str | None = None
-    message: str
+    content: str
 
     def to_journal_record(self) -> JournalRecord:
         return JournalRecord(
-            message=self.message,
+            content=self.content,
             timestamp=self.timestamp,
             actor_id=self.actor_id,
-            attributes=self.model_dump(mode="json", exclude={"message", "timestamp", "actor_id"}),
+            attributes=self.model_dump(mode="json", exclude={"content", "timestamp", "actor_id"}),
         )
 
     def human_line(self) -> str:
-        return f"{self.timestamp.time().isoformat('seconds')} <{self.actor_id or '-'}> {self.message}"
+        return f"{self.timestamp.time().isoformat('seconds')} <{self.actor_id or '-'}> {self.content}"
 
     def llm_line(self) -> str:
-        return f"{self.timestamp.isoformat()} <{self.actor_id or '-'}> {self.message}"
+        return f"{self.timestamp.isoformat()} <{self.actor_id or '-'}> {self.content}"
 
     def render_human(self) -> list[OutputCell]:
         return [JournalTextOutputCell.build(kind="journal", media_type="text/plain", content=self.human_line())]
@@ -37,8 +38,15 @@ class JournalCell(LogicCell):
         return [JournalTextOutputCell.build(kind="journal", media_type="text/plain", content=self.llm_line())]
 
     def render_automation(self) -> list[OutputCell]:
+        # Include subclass fields while reserving the generated cell ID and the journal type.
+        fields = self.model_dump(mode="json", exclude={"content"})
+        fields.pop("id", None)
+        fields["type"] = "journal"
         return [
-            JournalAutomationOutputCell.build_meta(
-                kind="journal", **{key: to_meta_value(value) for key, value in self.model_dump(mode="json").items()}
+            AutomationOutputCell(
+                kind="journal",
+                media_type="text/plain",
+                content=self.content,
+                meta={key: to_meta_value(value) for key, value in fields.items()},
             )
         ]

@@ -10,7 +10,7 @@ class TestWarningCell:
     def test_to_journal_record__retains_warning_message(self) -> None:
         cell = WarningCell(message="  first\nsecond  ", is_journal=True)
         record = cell.to_journal_record()
-        assert record.message == "  first\nsecond  "
+        assert record.content == "  first\nsecond  "
         assert record.attributes == {"type": "warning"}
 
     @pytest.mark.parametrize(

@@ -266,9 +266,12 @@ Use these extension points to adapt the library to your tool:
 - **Application-owned configuration** — Supply your own schema and defaults to load the active project's configuration.
   See the [configuration contract](specs/behavior/config.md).
 - **Scoped resources** — Add bindings for application-owned resources using the [scoping mechanism](#scoped-resources).
-- **Journal delivery** — Report progress with `output.get().journal("Starting work")`.
+- **Journal delivery** — Report progress with `output.get().journal(content="Starting work")`.
+  Human and LLM output show one compact line per event.
+  In automation output, identify events by `type = "journal"` and read their text from `content`.
+  Each JSON record also includes a generated `id`, a `timestamp` and an `actor_id`.
   [Donna](https://github.com/Tiendil/donna) uses a custom journal factory to add workflow details.
-  If `log-event` is on `PATH`, set `journal.cmd = ["log-event", "$message"]` in TOML to forward each message.
+  If `log-event` is on `PATH`, set `journal.cmd = ["log-event", "$content"]` in TOML to forward each message.
   Malformed commands fail configuration loading.
   If a record lacks a referenced field or the journal command fails, the emitter stops forwarding for the rest of the run and reports one warning after results or errors.
   Console progress continues, including the message that triggered the failure.

@@ -207,7 +207,7 @@ class TestHandleCommandErrors:
         def show(context: typer.Context) -> None:
             with command_context(context):
                 context.with_resource(output.scope(StreamOutputEmitter(journal_processor=processor)))
-                output.get().journal("progress")
+                output.get().journal(content="progress")
                 output.get().emit([operation_succeeded("done")]).unwrap()
                 if fails:
                     Err([error]).unwrap()
@@ -217,7 +217,8 @@ class TestHandleCommandErrors:
         assert result.exit_code == (error.cli_exit_code if fails else 0), result.exception
         assert not result.stderr
         event, outcome, warning = [json.loads(line) for line in result.stdout.splitlines()]
-        assert event["message"] == "progress"
+        assert event["type"] == "journal"
+        assert event["content"] == "progress"
         if fails:
             assert_error_cells([outcome], [error])
         else:

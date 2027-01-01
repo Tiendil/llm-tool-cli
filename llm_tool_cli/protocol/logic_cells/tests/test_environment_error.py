@@ -39,7 +39,7 @@ class TestEnvironmentErrorCell:
             ).with_cause(OSError("private"))
         original = error.model_dump()
         record = EnvironmentErrorCell(error=error).to_journal_record()
-        assert record.message == "/project: failed"
+        assert record.content == "/project: failed"
         expected: dict[str, object] = {
             "type": "error",
             "code": "unavailable",

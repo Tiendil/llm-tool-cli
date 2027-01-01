@@ -112,6 +112,16 @@ Absent content MUST be represented as null.
 Kind, media type, and label MUST NOT be added automatically.
 These priorities preserve the flattened record contract.
 
+Each shared journal cell MUST produce one automation record with the following fields.
+
+- `id` — a fresh compact cell ID.
+- `type` — `journal`.
+- `content` — the original text, including whitespace and line breaks.
+- `timestamp` — the event time in ISO 8601 format.
+- `actor_id` — the actor or null.
+
+Additional journal fields MUST appear as top-level metadata and MUST NOT replace the generated `id` or the journal `type`.
+
 ## Environment-error cells
 
 Error logic cells MUST preserve the supplied diagnostic data for rendering, including typed context and guidance.
@@ -141,7 +151,7 @@ Remaining native diagnostic fields MUST become converted metadata, including:
 Errors MUST remain unchanged; private causes/templates MUST be excluded.
 Presentation and serialization MUST follow the selected protocol's cell formatting, including the specialized human diagnostic presentation.
 Error-cell rendering MUST NOT select streams or terminate the process.
-Journal conversion MUST preserve a nonempty scope as an ordered list in the record's attributes, not its message.
+Journal conversion MUST preserve a nonempty scope as an ordered list in the record's attributes, separate from `content`.
 
 ## JSON Lines serialization
 
@@ -184,17 +194,19 @@ Enabling prohibited delivery MUST fail construction; unsupported conversion MUST
 
 Before any processor failure, journal-marked submissions MUST synchronously convert to fresh records and process before console delivery/buffering.
 Conversion MUST use cell data only, without context reads, I/O, or output projection.
-Messages MUST summarize events/results with useful ids/counts independently of stdout.
-They MUST NOT copy document bodies, action instructions, or listings; attributes MUST add useful context rather than duplicate stdout.
-Explicit journal/diagnostic messages MAY remain messages.
+Journal content MUST summarize events or results with useful IDs or counts independently of stdout.
+It MUST NOT copy document bodies, action instructions or listings.
+Attributes MUST add useful context beyond stdout.
+Explicit journal and diagnostic messages MAY serve as the content directly.
 
-Records MUST contain:
+Records for external processors MUST contain the following fields.
 
-- message.
-- timestamp.
-- optional actor.
+- `content` with the journal text.
+- `timestamp` with the event time.
+- `actor_id` with the actor or null.
 - optional structured attributes.
 
+Console rendering MUST NOT add its generated cell ID or journal type to the forwarded record.
 Dictionary output MUST flatten attributes/common fields, giving common fields precedence and excluding flags.
 Existing journal timestamps MUST be preserved; other records MUST receive submission-time timestamps, not flush-time timestamps.
 Explicit message journaling MUST use the configured factory, defaulting to a shared journal cell; directly submitted cells MUST bypass it.
@@ -232,6 +244,7 @@ Immediate journals MUST flush that same stream.
 **Example:** A journal submitted between two results is output immediately.
 A subsequent warning waits until flush, which outputs both results followed by the warning.
 
+Human and LLM journal lines MUST omit the generated cell ID.
 Compact journals MUST escape backslashes, carriage returns, and line feeds into one physical line without truncation.
 Automation MUST preserve journal strings with JSON escaping.
 Journal flags MUST NOT replace a cell's own presentation with compact formatting.
@@ -239,7 +252,7 @@ Journal flags MUST NOT replace a cell's own presentation with compact formatting
 External command processors MUST run argument lists directly without shells and capture output.
 Journal commands MUST receive empty standard input without consuming the caller's input.
 
-Each argument starting with `$` MUST name one record field, such as `$message`.
+Each argument starting with `$` MUST name one record field, such as `$content`.
 The name after `$` is case-sensitive and MUST match `[A-Za-z_][A-Za-z0-9_]*`.
 The processor MUST replace each reference once and pass other arguments unchanged.
 It MUST convert nulls to empty arguments, dates and times to ISO strings, and other values to strings.

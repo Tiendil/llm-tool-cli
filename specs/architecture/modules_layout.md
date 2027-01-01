@@ -360,7 +360,7 @@ Cell submission MUST return a shared result so callers can handle failed merges.
 Explicit message journaling MUST return `None`.
 
 Emitters MUST accept a consumer factory for explicit message journaling, defaulting to the shared journal cell.
-The factory MUST receive message and actor and return a shared journal-cell subtype.
+The factory MUST receive `content` and `actor_id` as keyword arguments and return a shared journal-cell subtype.
 Directly submitted cells MUST bypass that factory.
 Omitted actors MUST derive from runtime protocol; explicit values, including absence, MUST remain unchanged.
 
@@ -374,7 +374,7 @@ Those modules MUST NOT depend on output.
 
 Journal records MUST contain:
 
-- message.
+- text in `content`.
 - timestamp.
 - optional actor.
 - JSON-compatible attributes.
@@ -398,7 +398,7 @@ Shared journal cells MUST provide:
 
 - timestamp.
 - actor.
-- message.
+- text in `content`.
 - compact text/structured automation projections.
 - journal default.
 

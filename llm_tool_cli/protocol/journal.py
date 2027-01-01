@@ -8,7 +8,7 @@ from llm_tool_cli.core.entities import BaseEntity
 class JournalRecord(BaseEntity):
     """Protocol-independent journal data, ready for an external processor."""
 
-    message: str
+    content: str
     timestamp: datetime.datetime = pydantic.Field(default_factory=lambda: datetime.datetime.now(datetime.UTC))
     actor_id: str | None = None
     attributes: dict[str, pydantic.JsonValue] = pydantic.Field(default_factory=dict)

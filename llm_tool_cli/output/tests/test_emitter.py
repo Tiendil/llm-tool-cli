@@ -54,7 +54,7 @@ class PositionedLogicCell(LogicCell):
     items: tuple[str, ...]
 
     def to_journal_record(self) -> JournalRecord:
-        return JournalRecord(message="\n".join(self.items))
+        return JournalRecord(content="\n".join(self.items))
 
     def render_human(self) -> list[OutputCell]:
         return [PositionedOutputCell.build_markdown(kind="item", content=text) for text in self.items]
@@ -77,7 +77,7 @@ class GroupedCell(UniformCell):
         return Ok(self.replace(text=f"{self.text} + {other.text}"))
 
     def to_journal_record(self) -> JournalRecord:
-        return JournalRecord(message=self.text)
+        return JournalRecord(content=self.text)
 
     def _render(self, cell_type: type[OutputCell]) -> OutputCell:
         return cell_type.build_markdown(kind="item", content=self.text)
@@ -155,7 +155,7 @@ class TestStreamOutputEmitter:
         assert stream.getvalue() == "progress\n\nprogress\n\n"
         emitter.flush()
 
-        assert [record.message for record in processor.records] == ["progress", "both", "progress", "both"]
+        assert [record.content for record in processor.records] == ["progress", "both", "progress", "both"]
         assert stream.getvalue() == "progress\n\nprogress\n\nresult + result\n\nwarning\n\nboth\n\nboth\n\nwarning\n\n"
 
     @pytest.mark.parametrize(
@@ -178,7 +178,7 @@ class TestStreamOutputEmitter:
             [
                 GroupedCell(group=("other",), text="accepted"),
                 GroupedCell(text="rejected"),
-                JournalCell(message="skipped"),
+                JournalCell(content="skipped"),
                 GroupedCell(group=("last",), text="skipped"),
             ]
         )
@@ -226,30 +226,33 @@ class TestStreamOutputEmitter:
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
         with runtime_config.scope(runtime_config.get().replace(protocol=protocol)):
-            emitter.journal("  starting  ")
-        assert len(processor.records) == 1
-        assert processor.records[0].message == "  starting  "
-        assert processor.records[0].actor_id == actor
+            emitter.journal(content="  starting  ")
+        (record,) = processor.records
+        assert record.as_dict() == {
+            "content": "  starting  ",
+            "actor_id": actor,
+            "timestamp": record.timestamp.isoformat(),
+        }
         assert "  starting  " in stream.getvalue()
 
     @pytest.mark.parametrize("actor", [None, " worker "])
     def test_journal__custom_factory_receives_explicit_actor_at_each_call(self, actor: str | None) -> None:
         calls: list[tuple[str, str | None]] = []
 
-        def factory(*, message: str, actor_id: str | None) -> JournalCell:
-            calls.append((message, actor_id))
-            return JournalCell(message=f"{len(calls)}: {message}", actor_id=actor_id)
+        def factory(*, content: str, actor_id: str | None) -> JournalCell:
+            calls.append((content, actor_id))
+            return JournalCell(content=f"{len(calls)}: {content}", actor_id=actor_id)
 
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(stream=io.StringIO(), journal_factory=factory, journal_processor=processor)
         emitter.journal("first", actor_id=actor)
         emitter.journal("second", actor_id=actor)
         assert calls == [("first", actor), ("second", actor)]
-        assert [record.message for record in processor.records] == ["1: first", "2: second"]
+        assert [record.content for record in processor.records] == ["1: first", "2: second"]
         assert [record.actor_id for record in processor.records] == [actor, actor]
 
     def test_emit__direct_cells_do_not_invoke_journal_factory(self) -> None:
-        def factory(*, message: str, actor_id: str | None) -> JournalCell:
+        def factory(*, content: str, actor_id: str | None) -> JournalCell:
             raise AssertionError("factory must not run")
 
         emitter = StreamOutputEmitter(stream=io.StringIO(), journal_factory=factory)
@@ -267,10 +270,10 @@ class TestStreamOutputEmitter:
 
         (event,) = emitter.cells
         assert isinstance(event, JournalCell)
-        assert event.message == "starting"
+        assert event.content == "starting"
         assert not capsys.readouterr().out
 
-    @pytest.mark.parametrize("field", ["$message", "$task_id"])
+    @pytest.mark.parametrize("field", ["$content", "$task_id"])
     def test_journal__forwards_available_fields_and_warns_for_a_missing_field(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str
     ) -> None:
@@ -285,7 +288,7 @@ class TestStreamOutputEmitter:
         emitter.flush()
 
         final = capsys.readouterr().out
-        if field == "$message":
+        if field == "$content":
             assert target.read_text() == "progress"
             assert not final
         else:
@@ -307,11 +310,11 @@ class TestStreamOutputEmitter:
                 [
                     WarningCell(message="earlier"),
                     event,
-                    JournalCell(message="progress"),
+                    JournalCell(content="progress"),
                     ContentCell(kind="result", media_type="text/plain", content="completed"),
                 ]
             ).unwrap()
-            assert json.loads(capsys.readouterr().out)["message"] == "progress"
+            assert json.loads(capsys.readouterr().out)["content"] == "progress"
             emitter.flush()
             result, earlier, warning, original = cell_payloads(
                 [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -326,7 +329,7 @@ class TestStreamOutputEmitter:
             assert original["message"] == event.message
 
         convert_later_event.assert_not_called()
-        assert [record.message for record in processor.records] == [event.message]
+        assert [record.content for record in processor.records] == [event.message]
 
     def test_emit__command_failure_does_not_hide_a_broken_stream(self, mocker: MockerFixture) -> None:
         failure = JournalCommandFailed(command=["tool"], returncode=None, details="unavailable")
@@ -366,8 +369,8 @@ class TestStreamOutputEmitter:
         processor = RecordingProcessor(Err(errors))
         emitter = StreamOutputEmitter(journal_processor=processor)
         with runtime_config.scope(runtime_config.get().replace(protocol=Protocol.automation)):
-            emitter.emit([JournalCell(message="first event"), JournalCell(message="second event")]).unwrap()
-            assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == [
+            emitter.emit([JournalCell(content="first event"), JournalCell(content="second event")]).unwrap()
+            assert [json.loads(line)["content"] for line in capsys.readouterr().out.splitlines()] == [
                 "first event",
                 "second event",
             ]
@@ -384,10 +387,10 @@ class TestStreamOutputEmitter:
                 [
                     ContentCell(kind="result", media_type="text/plain", content="result"),
                     WarningCell(message="warning", is_journal=True),
-                    JournalCell(message="last event"),
+                    JournalCell(content="last event"),
                 ]
             ).unwrap()
-            assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == [
+            assert [json.loads(line)["content"] for line in capsys.readouterr().out.splitlines()] == [
                 "later event",
                 "last event",
             ]
@@ -396,7 +399,7 @@ class TestStreamOutputEmitter:
         result, retained = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         assert result["content"] == "result"
         assert retained["message"] == "warning"
-        assert [record.message for record in processor.records] == ["first event"]
+        assert [record.content for record in processor.records] == ["first event"]
 
     def test_emit__processor_failure_is_local_to_emitter(self) -> None:
         error = EnvironmentError(code="custom_failure", message="unavailable")
@@ -405,7 +408,7 @@ class TestStreamOutputEmitter:
         second = StreamOutputEmitter(stream=io.StringIO(), journal_processor=processor)
         first.journal("first")
         second.journal("second")
-        assert [record.message for record in processor.records] == ["first", "second"]
+        assert [record.content for record in processor.records] == ["first", "second"]
 
     @pytest.mark.parametrize("journal", [False, True])
     def test_render__override_retains_buffering_and_stream_delivery(
@@ -418,7 +421,7 @@ class TestStreamOutputEmitter:
         stream = io.StringIO()
         flush = mocker.spy(stream, "flush")
         emitter = CustomOutputEmitter(stream=stream)
-        emitter.emit([JournalCell(message="result", is_journal=journal)]).unwrap()
+        emitter.emit([JournalCell(content="result", is_journal=journal)]).unwrap()
         assert stream.getvalue() == ("Batch of 1\n" if journal else "")
         emitter.flush()
         emitter.flush()
@@ -435,7 +438,7 @@ class TestStreamOutputEmitter:
         flush = mocker.spy(stream, "flush")
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(stream=stream, journal_processor=processor)
-        event = JournalCell(message="progress")
+        event = JournalCell(content="progress")
         with runtime_config.scope(runtime_config.get().replace(protocol=protocol)):
             emitter.emit(
                 [
@@ -467,7 +470,7 @@ class TestStreamOutputEmitter:
         emitter = StreamOutputEmitter()
         emitter.emit([ContentCell(kind="result", media_type="text/plain", content="completed")]).unwrap()
         mocker.patch.object(sys, "stdout", second)
-        emitter.emit([JournalCell(message="progress")]).unwrap()
+        emitter.emit([JournalCell(content="progress")]).unwrap()
         emitter.flush()
         assert not first.getvalue()
         assert second.getvalue().index("progress") < second.getvalue().index("completed")
@@ -490,14 +493,14 @@ class TestStreamOutputEmitter:
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(journal_processor=processor)
         first = ContentCell(kind="result", media_type="text/plain", content="first")
-        event = JournalCell(message="progress")
+        event = JournalCell(content="progress")
         last = first.replace(content="last")
         with runtime_config.scope(runtime_config.get().replace(protocol=Protocol.automation)):
             emitter.emit(
                 [WarningCell(message="warning one"), first, event, last, WarningCell(message="warning two")]
             ).unwrap()
             immediate = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-            assert [record["message"] for record in immediate] == ["progress"]
+            assert [record["content"] for record in immediate] == ["progress"]
             assert processor.records == [event.to_journal_record()]
             emitter.flush()
             records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -514,7 +517,7 @@ class TestStreamOutputEmitter:
     ) -> None:
         processor = RecordingProcessor()
         emitter = StreamOutputEmitter(journal_processor=processor)
-        cell = JournalCell(message="event", is_journal=journal, is_warning=warning)
+        cell = JournalCell(content="event", is_journal=journal, is_warning=warning)
         emitter.emit([cell]).unwrap()
         assert processor.records == ([cell.to_journal_record()] if journal else [])
         assert bool(capsys.readouterr().out) == (journal and not warning)
@@ -531,7 +534,7 @@ class TestStreamOutputEmitter:
         emitter = StreamOutputEmitter(journal_processor=processor)
         emitter.emit([cell]).unwrap()
         assert len(processor.records) == 1
-        assert processor.records[0].message == "failure"
+        assert processor.records[0].content == "failure"
         assert processor.records[0].attributes == {"type": "error", "code": "failed"}
         assert "failure\nWay to fix: Retry." in capsys.readouterr().out
 
@@ -653,5 +656,5 @@ class TestStreamOutputEmitter:
 
     def test_emit__flushes_live_journal_stream(self, mocker: MockerFixture) -> None:
         flush = mocker.spy(sys.stdout, "flush")
-        StreamOutputEmitter().emit([JournalCell(message="live")]).unwrap()
+        StreamOutputEmitter().emit([JournalCell(content="live")]).unwrap()
         flush.assert_called_once()

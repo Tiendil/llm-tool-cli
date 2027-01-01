@@ -7,10 +7,10 @@ class TestJournalRecord:
     def test_as_dict__flattens_attributes_and_protects_common_fields(self) -> None:
         timestamp = datetime.datetime.now(datetime.UTC)
         record = JournalRecord(
-            message="message",
+            content="content",
             timestamp=timestamp,
             attributes={
-                "message": "conflict",
+                "content": "conflict",
                 "actor_id": "conflict",
                 "timestamp": "conflict",
                 "task_id": None,
@@ -20,7 +20,7 @@ class TestJournalRecord:
         original = record.model_dump()
         fields = record.as_dict()
         assert fields == {
-            "message": "message",
+            "content": "content",
             "timestamp": timestamp.isoformat(),
             "actor_id": None,
             "task_id": None,
@@ -30,7 +30,7 @@ class TestJournalRecord:
         assert "attributes" not in fields
 
     def test_as_dict__returns_independent_nested_data(self) -> None:
-        record = JournalRecord(message="event", attributes={"items": ["one"]})
+        record = JournalRecord(content="event", attributes={"items": ["one"]})
         fields = record.as_dict()
         items = fields["items"]
         assert isinstance(items, list)
@@ -39,13 +39,13 @@ class TestJournalRecord:
 
     def test_as_dict__preserves_whitespace_in_text_and_attributes(self) -> None:
         record = JournalRecord(
-            message="  first\nsecond  ",
+            content="  first\nsecond  ",
             actor_id="  actor  ",
             attributes={"task": "plain", " task ": {"action": "  retry  "}},
         )
 
         assert record.as_dict() == {
-            "message": "  first\nsecond  ",
+            "content": "  first\nsecond  ",
             "actor_id": "  actor  ",
             "timestamp": record.timestamp.isoformat(),
             "task": "plain",
@@ -54,6 +54,6 @@ class TestJournalRecord:
 
     def test_timestamp__defaults_to_current_utc_time(self) -> None:
         start = datetime.datetime.now(datetime.UTC)
-        record = JournalRecord(message="event")
+        record = JournalRecord(content="event")
         assert start <= record.timestamp <= datetime.datetime.now(datetime.UTC)
         assert record.timestamp.utcoffset() == datetime.timedelta(0)

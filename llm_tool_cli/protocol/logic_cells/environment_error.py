@@ -17,7 +17,7 @@ class EnvironmentErrorCell(UniformCell):
         fields = self.error.as_record()
         message = str(fields.pop("message"))
         # Native error records already contain JSON-compatible serialized context.
-        return JournalRecord(message=message, attributes=fields)  # type: ignore[arg-type]
+        return JournalRecord(content=message, attributes=fields)  # type: ignore[arg-type]
 
     def _render(self, cell_type: type[OutputCell]) -> OutputCell:
         record = self.error.as_record()
