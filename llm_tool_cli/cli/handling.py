@@ -6,13 +6,14 @@ from typing import NoReturn
 
 import typer
 
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.errors import EnvironmentErrors, exit_code_for_errors
 from llm_tool_cli.core.result import UnwrapError
 from llm_tool_cli.output import OutputEmitter, StreamOutputEmitter, output
 from llm_tool_cli.paths import CacheRootPath
 from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.protocol.cell_shortcuts import environment_error
+from llm_tool_cli.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.tool_cache import ToolCache
 
 
 def report_errors_and_exit(
@@ -22,12 +23,8 @@ def report_errors_and_exit(
     emitter = emitter if emitter is not None else StreamOutputEmitter()
     # Early diagnostics never use the cache. The null device is an unused path
     # placeholder, without discovery, resolution, or filesystem access.
-    selected = (
-        runtime_config.get().replace(protocol=protocol)
-        if runtime_config.is_set()
-        else RuntimeConfig(protocol=protocol, cache_dir=CacheRootPath(Path(os.devnull)))
-    )
-    with runtime_config.scope(selected):
+    cache = runtime_config.get().cache if runtime_config.is_set() else ToolCache(root=CacheRootPath(Path(os.devnull)))
+    with runtime_config.scope(RuntimeConfig(protocol=protocol, cache=cache)):
         emitter.discard()
         emitter.emit([environment_error(error) for error in errors]).unwrap()
         emitter.flush()

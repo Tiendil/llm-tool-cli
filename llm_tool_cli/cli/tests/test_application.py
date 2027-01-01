@@ -8,12 +8,13 @@ from typer.testing import CliRunner
 from llm_tool_cli.cli.application import create_app
 from llm_tool_cli.cli.context import CommandContext
 from llm_tool_cli.config.project import project_config
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.settings import initialize
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.paths import CacheRootPath
 from llm_tool_cli.protocol import Protocol
+from llm_tool_cli.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.tool_cache import ToolCache
 
 __all__ = ["isolated_settings"]
 
@@ -67,9 +68,9 @@ class TestCreateApp:
 
         assert explicit.exit_code == unspecified.exit_code == 0
         assert explicit.stdout == explicit.stderr == unspecified.stdout == unspecified.stderr == ""
-        assert received == [
-            RuntimeConfig(protocol=protocol, cache_dir=CacheRootPath(tmp_path / "custom-cache")),
-            RuntimeConfig(protocol=Protocol.human, cache_dir=default_cache),
+        assert [(config.protocol, config.cache.root) for config in received] == [
+            (protocol, tmp_path / "custom-cache"),
+            (Protocol.human, default_cache),
         ]
         assert cache_inputs == ["~/custom-cache", None]
 
@@ -94,12 +95,12 @@ class TestCreateApp:
             if failure is not None:
                 raise failure
 
-        outer = RuntimeConfig(protocol=Protocol.automation, cache_dir=CacheRootPath(tmp_path / "outer"))
+        outer = RuntimeConfig(protocol=Protocol.automation, cache=ToolCache(root=CacheRootPath(tmp_path / "outer")))
         with runtime_config.scope(outer):
             result = CliRunner().invoke(application, ["show"])
 
             assert result.exit_code == exit_code
-            assert received == [RuntimeConfig(protocol=Protocol.human, cache_dir=cache)]
+            assert [(config.protocol, config.cache.root) for config in received] == [(Protocol.human, cache)]
             assert runtime_config.get() == outer
 
         assert not runtime_config.is_set()

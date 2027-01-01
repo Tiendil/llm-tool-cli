@@ -14,8 +14,9 @@ layers = [
     "meta-tests",
     "cli",
     "output",
-    "config",
+    "runtime",
     "filesystem_storage",
+    "config",
     "protocol",
     "file_locks",
     "paths",
@@ -40,17 +41,22 @@ layer = "core"
 
 [[modules]]
 path = "llm_tool_cli.cli"
-depends_on = ["llm_tool_cli.core", "llm_tool_cli.config", "llm_tool_cli.paths", "llm_tool_cli.protocol", "llm_tool_cli.skills", "llm_tool_cli.output", "llm_tool_cli.tool_cache"]
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.config", "llm_tool_cli.paths", "llm_tool_cli.protocol", "llm_tool_cli.skills", "llm_tool_cli.output", "llm_tool_cli.runtime", "llm_tool_cli.tool_cache"]
 layer = "cli"
 
 [[modules]]
 path = "llm_tool_cli.output"
-depends_on = ["llm_tool_cli.core", "llm_tool_cli.config", "llm_tool_cli.protocol"]
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.runtime", "llm_tool_cli.protocol"]
 layer = "output"
 
 [[modules]]
+path = "llm_tool_cli.runtime"
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.protocol", "llm_tool_cli.tool_cache"]
+layer = "runtime"
+
+[[modules]]
 path = "llm_tool_cli.config"
-depends_on = ["llm_tool_cli.core", "llm_tool_cli.paths", "llm_tool_cli.protocol"]
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.paths"]
 layer = "config"
 
 [[modules]]
@@ -75,7 +81,7 @@ layer = "file_locks"
 
 [[modules]]
 path = "llm_tool_cli.tool_cache"
-depends_on = ["llm_tool_cli.core", "llm_tool_cli.paths", "llm_tool_cli.file_locks", "llm_tool_cli.protocol"]
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.config", "llm_tool_cli.paths", "llm_tool_cli.file_locks", "llm_tool_cli.protocol"]
 layer = "filesystem_storage"
 
 [[modules]]

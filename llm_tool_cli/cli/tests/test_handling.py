@@ -12,7 +12,6 @@ from typer.testing import CliRunner
 
 from llm_tool_cli.cli.errors import InvalidArguments
 from llm_tool_cli.cli.handling import handle_command_errors, report_errors_and_exit
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.errors import EnvironmentError, EnvironmentErrors, InternalError
 from llm_tool_cli.core.result import Err, Ok, UnwrapError
@@ -26,6 +25,8 @@ from llm_tool_cli.protocol.logic_cells import ContentCell
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.journal import JournalCell
 from llm_tool_cli.protocol.logic_cells.warning import WarningCell
+from llm_tool_cli.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.tool_cache import ToolCache
 
 __all__ = ["isolated_settings"]
 
@@ -39,7 +40,7 @@ class TestReportErrorsAndExit:
         self, tmp_path: Path, mocker: MockerFixture, existing_runtime: bool, delivery_fails: bool
     ) -> None:
         initialize(name=ToolName("test"))
-        previous = RuntimeConfig(protocol=Protocol.human, cache_dir=CacheRootPath(tmp_path / "cache"))
+        previous = RuntimeConfig(protocol=Protocol.human, cache=ToolCache(root=CacheRootPath(tmp_path / "cache")))
         observed: list[RuntimeConfig] = []
         stream = io.StringIO()
 
@@ -70,8 +71,8 @@ class TestReportErrorsAndExit:
             else:
                 assert not runtime_config.is_set()
 
-        expected_cache = previous.cache_dir if existing_runtime else CacheRootPath(Path(os.devnull))
-        assert observed == [RuntimeConfig(protocol=Protocol.automation, cache_dir=expected_cache)]
+        expected_cache = previous.cache.root if existing_runtime else CacheRootPath(Path(os.devnull))
+        assert [(config.protocol, config.cache.root) for config in observed] == [(Protocol.automation, expected_cache)]
         assert not runtime_config.is_set()
         if delivery_fails:
             assert not stream.getvalue()
@@ -256,7 +257,9 @@ class TestHandleCommandErrors:
         stream = io.StringIO()
         emitter = StreamOutputEmitter(stream=stream if custom_stream else None)
         with (
-            runtime_config.scope(RuntimeConfig(protocol=protocol, cache_dir=CacheRootPath(tmp_path / "cache"))),
+            runtime_config.scope(
+                RuntimeConfig(protocol=protocol, cache=ToolCache(root=CacheRootPath(tmp_path / "cache")))
+            ),
             output.scope(emitter),
         ):
             with pytest.raises(typer.Exit) as caught:

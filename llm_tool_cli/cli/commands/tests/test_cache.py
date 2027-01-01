@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 
 import pytest
-import typer
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
@@ -10,19 +9,17 @@ from llm_tool_cli.cli.commands.tests.make import cache_app
 from llm_tool_cli.cli.errors import InvalidArguments
 from llm_tool_cli.config import errors as config_errors
 from llm_tool_cli.config.project import project_config
-from llm_tool_cli.config.runtime import runtime_config
-from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.errors import EnvironmentErrors
-from llm_tool_cli.core.result import Err, Ok, Result
+from llm_tool_cli.core.result import Err
 from llm_tool_cli.core.settings import ConfigFilename, initialize
 from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter, output
 from llm_tool_cli.paths import ProjectRootPath
 from llm_tool_cli.protocol.tests.helpers import assert_error_cells, cell_payloads
+from llm_tool_cli.runtime import runtime_config
 from llm_tool_cli.tool_cache import ToolCache, errors
 from llm_tool_cli.tool_cache.tests.helpers import cached_entry
-from llm_tool_cli.tool_cache.tests.make import cache_storage
 
 __all__ = ["isolated_settings"]
 
@@ -58,15 +55,7 @@ class TestRegisterCacheCleanCommand:
             "orphan": cached_entry(root, project_root=ProjectRootPath(tmp_path / "missing")),
         }
 
-        def factory(context: typer.Context) -> Result[ToolCache]:
-            if scope == "project":
-                assert project_config.get().config_path == config
-                assert project_config.get().project_dir == project
-            else:
-                assert not project_config.is_set()
-            return Ok(cache_storage(runtime_config.get().cache_dir))
-
-        app = cache_app(factory, group_name=group_name)
+        app = cache_app(group_name=group_name)
         options = [] if protocol is None else ["-p", protocol]
         selected = config if scope == "project" else tmp_path / "absent.toml"
         command = ["clean"] if group_name is None else [group_name, "clean"]
@@ -98,7 +87,7 @@ class TestRegisterCacheCleanCommand:
                 else:
                     assert f"scope: {scope}" in result.stdout.splitlines()
             assert {name for name, entry in entries.items() if entry.exists()} == preserved
-            assert (root / "cache.lock").is_file()
+            assert not (root / "cache.lock").exists()
             assert config.read_text() == "malformed["
             assert not project_config.is_set()
             assert not runtime_config.is_set()
@@ -118,10 +107,10 @@ class TestRegisterCacheCleanCommand:
         (inner / "tool.toml").write_text("malformed[")
         first = cached_entry(root, project_root=outer)
         second = cached_entry(root, project_root=inner)
-        app = cache_app(lambda context: Ok(cache_storage(root)))
+        app = cache_app()
         options = ["--config", "../../tool.toml"] if explicit else []
 
-        result = CliRunner().invoke(app, [*options, "objects", "clean"])
+        result = CliRunner().invoke(app, ["--cache-dir", str(root), *options, "objects", "clean"])
 
         assert result.exit_code == 0, result.output
         removed, preserved = (first, second) if explicit else (second, first)
@@ -130,8 +119,8 @@ class TestRegisterCacheCleanCommand:
         assert not project_config.is_set()
 
     @pytest.mark.parametrize("kind", ["undiscovered", "missing", "directory"])
-    def test_missing_config_fails_before_selecting_cache_without_fallback(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+    def test_missing_config_fails_before_cleanup_without_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, kind: str
     ) -> None:
         monkeypatch.chdir(tmp_path)
         supplied = tmp_path / "custom.toml"
@@ -142,30 +131,39 @@ class TestRegisterCacheCleanCommand:
         if kind == "directory":
             supplied.mkdir()
 
-        def unexpected(context: typer.Context) -> Result[ToolCache]:
-            raise AssertionError("Cache selection must wait for a project")
-
+        clean = mocker.spy(ToolCache, "clean_project")
         root = tmp_path / "cache"
         result = CliRunner().invoke(
-            cache_app(unexpected), ["-p", "automation", "--cache-dir", str(root), *options, "objects", "clean"]
+            cache_app(), ["-p", "automation", "--cache-dir", str(root), *options, "objects", "clean"]
         )
 
         assert result.exit_code == 2, result.output
         record = json.loads(result.stdout)
         expected = tmp_path if kind == "undiscovered" else supplied
         assert_error_cells([record], [config_errors.NotFound(path=expected, reason=record["reason"])])
+        clean.assert_not_called()
         assert not root.exists()
         assert not runtime_config.is_set()
         assert not project_config.is_set()
         assert not output.is_set()
 
-    def test_rejects_conflicting_flags_before_project_or_cache_selection(self, tmp_path: Path) -> None:
-        def unexpected(context: typer.Context) -> Result[ToolCache]:
-            raise AssertionError("Invalid scopes cannot select a cache")
-
+    def test_rejects_conflicting_flags_before_project_or_cleanup(self, tmp_path: Path) -> None:
+        cache = tmp_path / "cache"
+        entry = cached_entry(cache)
         result = CliRunner().invoke(
-            cache_app(unexpected),
-            ["-p", "automation", "--config", str(tmp_path), "objects", "clean", "--all", "--global"],
+            cache_app(),
+            [
+                "-p",
+                "automation",
+                "--cache-dir",
+                str(cache),
+                "--config",
+                str(tmp_path),
+                "objects",
+                "clean",
+                "--all",
+                "--global",
+            ],
         )
 
         assert result.exit_code == 1, result.output
@@ -173,6 +171,7 @@ class TestRegisterCacheCleanCommand:
         assert_error_cells([record], [InvalidArguments(reason=record["reason"])])
         assert "--global" in record["reason"]
         assert "--all" in record["reason"]
+        assert entry.exists()
         assert not runtime_config.is_set()
         assert not output.is_set()
 
@@ -181,8 +180,10 @@ class TestRegisterCacheCleanCommand:
         root = tmp_path / "missing"
         config = tmp_path / "custom.toml"
         config.touch()
-        app = cache_app(lambda context: Ok(cache_storage(root)))
-        result = CliRunner().invoke(app, ["-p", "automation", "--config", str(config), "objects", "clean", *flags])
+        app = cache_app()
+        result = CliRunner().invoke(
+            app, ["-p", "automation", "--cache-dir", str(root), "--config", str(config), "objects", "clean", *flags]
+        )
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["outcome"] == "unchanged"
         assert not root.exists()
@@ -199,12 +200,13 @@ class TestRegisterCacheCleanCommand:
             (["cache", "clean"], 2),
         ],
     )
-    def test_registration_help_and_parsing_do_not_call_factory(self, arguments: list[str], exit_code: int) -> None:
-        def unexpected(context: typer.Context) -> Result[ToolCache]:
-            raise AssertionError("Cache selection is only for command execution.")
-
-        app = cache_app(unexpected)
+    def test_registration_help_and_parsing_do_not_select_cache(
+        self, arguments: list[str], exit_code: int, mocker: MockerFixture
+    ) -> None:
+        select = mocker.patch("llm_tool_cli.cli.context.resolve_cache_root")
+        app = cache_app()
         result = CliRunner().invoke(app, arguments)
+        select.assert_not_called()
         assert result.exit_code == exit_code, result.output
         if arguments == ["objects", "clean", "--help"]:
             help_text = " ".join(result.stdout.split())
@@ -213,12 +215,11 @@ class TestRegisterCacheCleanCommand:
             assert "--global" in help_text
             assert "--all" in help_text
 
-    @pytest.mark.parametrize("stage", ["factory", "clean"])
+    @pytest.mark.parametrize("stage", ["selection", "clean"])
     @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
-    def test_propagates_failures_without_success_and_restores_resources(
+    def test_propagates_failures_without_success_and_restores_resources(  # noqa: CCR001 — Stage and protocol cases.
         self, tmp_path: Path, mocker: MockerFixture, stage: str, protocol: str
     ) -> None:
-        binding = ContextValue[Path]("cache-test")
         cause = PermissionError("unreadable")
         problems: EnvironmentErrors = [
             errors.AccessFailed(path=tmp_path, reason="unreadable").with_cause(cause),
@@ -228,23 +229,25 @@ class TestRegisterCacheCleanCommand:
         config = tmp_path / "custom.toml"
         config.touch()
 
-        def factory(context: typer.Context) -> Result[ToolCache]:
-            assert project_config.get().config_path == config
-            context.with_resource(binding.scope(tmp_path))
-            return Err(problems) if stage == "factory" else Ok(cache_storage(tmp_path))
-
-        if stage == "clean":
+        if stage == "selection":
+            mocker.patch("llm_tool_cli.cli.context.resolve_cache_root", return_value=Err(problems))
+        else:
             mocker.patch.object(ToolCache, "clean_project", return_value=Err(problems))
 
         original_flush = StreamOutputEmitter.flush
 
         def flush(emitter: StreamOutputEmitter) -> None:
-            assert binding.get() == tmp_path
-            assert project_config.get().config_path == config
+            if stage == "clean":
+                assert runtime_config.get().cache.root == tmp_path
+                assert project_config.get().config_path == config
+            else:
+                assert not project_config.is_set()
             original_flush(emitter)
 
         mocker.patch.object(StreamOutputEmitter, "flush", flush)
-        result = CliRunner().invoke(cache_app(factory), ["-p", protocol, "--config", str(config), "objects", "clean"])
+        result = CliRunner().invoke(
+            cache_app(), ["-p", protocol, "--cache-dir", str(tmp_path), "--config", str(config), "objects", "clean"]
+        )
         assert result.exit_code == 3
         assert not result.stderr
         if protocol == "automation":
@@ -262,20 +265,19 @@ class TestRegisterCacheCleanCommand:
             assert "unchanged" not in result.stdout
         assert problems[0].cause == cause
         assert not project_config.is_set()
-        assert not binding.is_set()
         assert not runtime_config.is_set()
         assert not output.is_set()
 
-    def test_unexpected_factory_failure_propagates_and_restores_resources(self, tmp_path: Path) -> None:
-        binding = ContextValue[Path]("cache-test")
-
-        def factory(context: typer.Context) -> Result[ToolCache]:
-            context.with_resource(binding.scope(tmp_path))
-            raise RuntimeError("factory failed")
-
-        result = CliRunner().invoke(cache_app(factory), ["-p", "automation", "objects", "clean", "--global"])
-        assert isinstance(result.exception, RuntimeError)
+    def test_unexpected_cleanup_failure_propagates_and_restores_resources(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        failure = RuntimeError("cleanup failed")
+        mocker.patch.object(ToolCache, "clean_global", side_effect=failure)
+        result = CliRunner().invoke(
+            cache_app(), ["-p", "automation", "--cache-dir", str(tmp_path), "objects", "clean", "--global"]
+        )
+        assert result.exception == failure
         assert not result.stdout
-        assert not binding.is_set()
+        assert not project_config.is_set()
         assert not runtime_config.is_set()
         assert not output.is_set()

@@ -15,7 +15,6 @@ from llm_tool_cli.cli.application import create_app
 from llm_tool_cli.cli.commands.initialization import InitOperationScope, register_init_command
 from llm_tool_cli.config import errors as config_errors
 from llm_tool_cli.config.project import project_config
-from llm_tool_cli.config.runtime import runtime_config
 from llm_tool_cli.config.tests.fixtures import project_static_settings
 from llm_tool_cli.core.entities import ExitCode, ToolName
 from llm_tool_cli.core.errors import EnvironmentError
@@ -25,6 +24,7 @@ from llm_tool_cli.core.tests.fixtures import isolated_settings
 from llm_tool_cli.output import StreamOutputEmitter, output
 from llm_tool_cli.paths import PathInput, ProjectConfigPath
 from llm_tool_cli.protocol.tests.helpers import cell_payloads
+from llm_tool_cli.runtime import runtime_config
 
 __all__ = ["isolated_settings", "project_static_settings"]
 

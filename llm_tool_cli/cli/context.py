@@ -5,13 +5,13 @@ from pathlib import Path
 import typer
 
 from llm_tool_cli.cli.handling import handle_command_errors, report_errors_and_exit
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core import settings
 from llm_tool_cli.core.result import UnwrapError
 from llm_tool_cli.output import StreamOutputEmitter, output
 from llm_tool_cli.paths import ProjectConfigPath
 from llm_tool_cli.protocol import Protocol
-from llm_tool_cli.tool_cache import resolve_cache_root
+from llm_tool_cli.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.tool_cache import ToolCache, resolve_cache_root
 
 
 class CommandContext:
@@ -31,7 +31,7 @@ class CommandContext:
             ).unwrap()
         except UnwrapError as error:
             report_errors_and_exit(error.errors, protocol=protocol)
-        context.with_resource(runtime_config.scope(RuntimeConfig(protocol=protocol, cache_dir=cache_dir)))
+        context.with_resource(runtime_config.scope(RuntimeConfig(protocol=protocol, cache=ToolCache(root=cache_dir))))
         context.with_resource(output.scope(StreamOutputEmitter()))
 
     @property

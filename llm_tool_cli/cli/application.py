@@ -23,8 +23,8 @@ def create_app(*, help: str) -> typer.Typer:
         # this function does not need to store or forward the values itself.
         # CommandContext reads them through context.find_root().params when the
         # selected command starts. It can then choose the command's default
-        # protocol and bind RuntimeConfig, while leaving configuration and cache
-        # path resolution to commands that actually need those resources.
+        # protocol and bind RuntimeConfig with the selected cache. Project
+        # discovery and storage access happen only when the command needs them.
         # The callback therefore intentionally performs no initialization.
         # Removing it would remove the global option declarations and could
         # make a single-command application lose its command-group interface.

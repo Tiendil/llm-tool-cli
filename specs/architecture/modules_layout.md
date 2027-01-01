@@ -77,8 +77,11 @@ Settings MUST be independent, framework-free frozen values accessed through type
 Ownership MUST separate these lifetimes:
 
 - `core.settings` — Static application identity and optional default configuration filename.
-- `config.runtime` — Effective invocation protocol, independent of identity and project availability.
+- `runtime` — Output protocol and cache for one command, with or without a project.
 - `config.project` — Selected absolute configuration path and project root derived from its parent.
+
+The `runtime` package MUST expose `RuntimeConfig` and its `runtime_config` binding.
+`RuntimeConfig` MUST hold the invocation's `ToolCache`.
 
 Applications using automatic discovery or initialization MUST declare their default filename in static settings without competing constants.
 Static settings MUST supply one canonical tool name shared by rendering and per-tool storage selection.
@@ -132,13 +135,14 @@ Shared command registration MUST support these capabilities independently of con
 - packaged skill documentation, using consumer document choices and resources.
 - installed-version reporting, using consumer distribution identity.
 - project initialization, using the consumer schema and template.
-- cache cleanup, using consumer cache policy.
+- cache cleanup.
 
 Shared commands MUST use shared command scope for protocol selection, output, and finalization.
 Initialization MUST use shared project preparation with invocation cwd/unresolved input and emit a creation acknowledgement with the active path.
 Registration MUST NOT prepare projects; schema and starter contents MUST remain consumer-owned.
-The shared cache command MUST delegate storage and projection to `tool_cache` under [Cache cleanup](../behavior/cli.md#cache-cleanup-command).
-Consumers MUST own command-group composition and cache policy; shared command setup MUST own invocation cache-location selection.
+The [cleanup command](../behavior/cli.md#cache-cleanup-command) MUST delegate storage and output projection to `tool_cache`.
+Command setup MUST use `tool_cache` to select the [cache root](../behavior/paths.md#cache-roots).
+Consumers MUST choose the command group and cache policy.
 
 CLI MUST use core exit-status policy and the categories in `specs/behavior/cli.md`, without replacing consumer failure categories.
 Shared option parsing MUST defer configuration-path validation and preserve explicit versus unspecified protocol.
@@ -202,15 +206,15 @@ Locking MUST remain independent of cache payloads, project configuration, and ap
 
 - disposable storage for project and global entries.
 - entry identity and ownership tracking.
-- coordinated access.
+- named locks per entry.
 - ownership-aware cleanup for one project, the global entry, or the entire cache.
 
 Cache identity MUST remain independent of payload semantics and persistence representation.
-Cache access and cleanup MUST coordinate through `file_locks`.
-Cache operations MUST follow `specs/behavior/cache.md` at their caller boundary.
-Consumers MUST select the cache root and scope, supply any project root and own payload semantics and storage policy.
-Cache storage MUST remain independent of tool identity discovery and application resource bindings.
-`tool_cache` MUST separately own cache-location selection under Tool storage locations in `specs/behavior/paths.md`.
+`tool_cache` MUST follow the [cache contract](../behavior/cache.md).
+Named locks MUST use `file_locks` and preserve its diagnostics.
+Project operations MUST get the active root from `config.project`.
+Cache storage MUST remain independent of tool identity discovery and runtime settings.
+Consumers MUST decide what to cache, which locks to take and how long to hold them.
 Public `tool_cache.cells` MUST own pure cache-result projections independently of storage effects and output delivery.
 
 ### Tool state directories
@@ -314,9 +318,11 @@ Cross-module production imports MUST use declared boundaries; same-owner submodu
 Production MUST NOT import tests, helpers, or development scripts.
 Configured boundaries MUST reflect actual ownership/direction and MUST be updated when new modules change them.
 `file_locks` MAY depend on `core` and `paths`; `tool_state` MAY also depend on `file_locks`.
+`runtime` MAY depend on `core`, `protocol` and `tool_cache`.
 `tool_cache` MAY depend on:
 
 - `core`.
+- `config.project` for the active project root.
 - `paths`.
 - `file_locks`.
 - generic `protocol` interfaces for cache-result cells.
@@ -352,7 +358,8 @@ Every cell MUST use that stream, defaulting to current stdout at delivery; submi
 Delivery MUST read active runtime protocol without storing a copy.
 Batch rendering MUST follow `specs/behavior/protocol.md`.
 Text preparation MUST be independently overridable without replacing stream selection, writing, or flushing.
-Output MAY depend on core/configuration/protocol; those MUST NOT depend on output.
+Output MAY depend on `core`, `runtime` and `protocol`.
+Those modules MUST NOT depend on output.
 
 Journal records MUST contain:
 

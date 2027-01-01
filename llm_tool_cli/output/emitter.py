@@ -2,7 +2,6 @@ import sys
 from types import EllipsisType
 from typing import Protocol, TextIO
 
-from llm_tool_cli.config.runtime import runtime_config
 from llm_tool_cli.core import settings
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
@@ -13,6 +12,7 @@ from llm_tool_cli.protocol.errors import InvalidMerge
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.journal import JournalCell
 from llm_tool_cli.protocol.output_cells.base import RenderContext
+from llm_tool_cli.runtime import runtime_config
 
 type _AggregationGroup = tuple[type[LogicCell], AggregationKey]
 

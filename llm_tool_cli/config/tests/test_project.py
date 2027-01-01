@@ -7,7 +7,6 @@ from pytest_mock import MockerFixture
 
 from llm_tool_cli.config import errors, initialize_project, load_project_config, project_context
 from llm_tool_cli.config.project import ProjectConfig, project_config
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.config.tests.fixtures import project_settings, project_static_settings, runtime_settings
 from llm_tool_cli.core.entities import BaseEntity, ToolName
 from llm_tool_cli.core.errors import ContextValueNotSet, EnvironmentErrors
@@ -15,6 +14,7 @@ from llm_tool_cli.core.result import Err, Ok, Result, UnwrapError
 from llm_tool_cli.core.settings import ConfigFilename, StaticConfig, static_config
 from llm_tool_cli.paths import PathInput, ProjectConfigPath
 from llm_tool_cli.paths.errors import InvalidProjectPath
+from llm_tool_cli.runtime import RuntimeConfig, runtime_config
 
 __all__ = ["project_settings", "project_static_settings", "runtime_settings"]
 

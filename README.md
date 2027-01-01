@@ -104,8 +104,8 @@ Values can still be passed explicitly as function arguments.
 Shared configuration distinguishes three lifetimes:
 
 - **Application identity — `StaticConfig`.** Initialized before CLI parsing, it contains one canonical tool name and an optional default configuration filename.
-- **Command invocation — `RuntimeConfig`.** Contains the effective output protocol and the selected cache root.
-  The shared command context establishes it together with an independently bound output emitter.
+- **Command invocation — `RuntimeConfig`.** Holds the output protocol and the `ToolCache` available at `runtime_config.get().cache`.
+  The command context binds the output emitter separately.
 - **Selected project — `ProjectConfig`.** Contains the configuration path and its parent directory.
   Discovery or initialization establishes this binding. Commands that work without a project can skip it.
 
@@ -264,8 +264,11 @@ Use these extension points to adapt the library to your tool:
 - **Journal delivery** — Use `output.get().journal("Starting work").unwrap()` to report explicit progress.
   A journal-cell factory can add application context, and a journal processor can deliver records externally; the default processor performs no external delivery.
   [Donna](https://github.com/Tiendil/donna) supplies a factory that adds workflow execution context to journal cells.
-- **[Disposable cache](specs/behavior/cache.md)** — Your tool chooses the cache root and what to store per project or globally.
-  `ToolCache` coordinates access and removes only entries it owns. Keep the cache separate from project files and persistent state.
+- **[Disposable cache](specs/behavior/cache.md)** — Your tool chooses what to cache per project or globally and checks the data before reuse.
+  Keep the cache separate from project files and persistent state. Use `--cache-dir` to override its location.
+  `clean` removes only entries the tool owns. Wait until the selected entries are idle.
+- **[Cache locks](specs/behavior/cache.md#named-locks)** — For exclusive access, use `project_lock()` or `global_lock()` with the same name across callers.
+  The `with` block runs even if locking fails, so check the result first.
 - **[Persistent state and locks](specs/architecture/modules_layout.md#tool-state-directories)** — `ToolStateDirectory` provides contained paths and named locks in the user's state directory.
   Your tool decides what to lock and for how long. Coordination files are separate from dependency lockfiles and can remain after a lock is released.
 
