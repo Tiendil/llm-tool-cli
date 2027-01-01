@@ -50,8 +50,9 @@ Applications MUST own defaults/storage.
 
 Paths MUST expand leading `~`/`~user`.
 Relative paths MUST use supplied cwd; absolute paths MUST be cwd-independent; relative cwd MUST use process cwd.
-Resolution MUST resolve the parent as project root, then apply `specs/behavior/paths.md` containment to the file.
-Root/ancestor symlinks MAY resolve; file symlinks MUST be rejected, including internal/broken/looping links.
+The [resolved parent directory](./paths.md#project-root-resolution) of the supplied path MUST be the project root.
+Resolution MUST join the original filename to that root, even for a symlink.
+The resulting path MUST pass [containment](./paths.md#filesystem-containment).
 Neither target nor parent needs to exist.
 Application identifier syntax MUST NOT be interpreted.
 
@@ -61,9 +62,9 @@ Expected home/parent-resolution failures MUST use configuration-resolution diagn
 ## Existing configuration selection
 
 Explicit paths MUST use shared resolution and override discovery without fallback on missing/unloadable targets.
-Otherwise selection MUST search resolved cwd through filesystem-root parents for the supplied filename, choosing the nearest file and skipping directories.
-Each candidate MUST pass containment before kind inspection.
-Matching symlinks MUST fail without following or falling back.
+Otherwise discovery MUST search upward from the resolved working directory for the nearest file with the supplied name.
+Each candidate MUST pass containment before inspection.
+Discovery MUST follow symlinks to files and skip directories and broken links.
 Selection MUST NOT read/validate contents.
 
 Discovery-only lookup MUST distinguish absence from filesystem failure.
@@ -168,5 +169,5 @@ Diagnostics MUST identify the failed operation and distinguish filesystem failur
 Content diagnostics MUST distinguish text-decoding failures, invalid TOML, and schema violations.
 Creation diagnostics MUST distinguish an existing target from template-read and output-write failures.
 
-Shared containment diagnostics MUST follow `specs/behavior/paths.md`, including rejection of file symlinks.
+Containment failures MUST follow the [path error rules](./paths.md#errors).
 Existing diagnostics MUST propagate without wrapping/reclassification; unexpected exceptions MUST remain exceptions.

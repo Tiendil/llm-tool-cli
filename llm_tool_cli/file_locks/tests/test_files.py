@@ -59,20 +59,51 @@ class TestExclusiveLock:
             acquired.unwrap()
         assert path.stat().st_ino == inode
 
-    @pytest.mark.parametrize("kind", ["directory", "symlink"])
-    def test_nonregular_file_is_preserved(self, tmp_path: Path, kind: str) -> None:
+
+class TestAcquire:
+    @pytest.mark.parametrize("target_exists", [False, True])
+    def test_link_and_target_share_the_same_lock(self, tmp_path: Path, target_exists: bool) -> None:
+        target = ResolvedProjectPath(tmp_path / "target.lock")
+        if target_exists:
+            target.touch()
+        link = ResolvedProjectPath(tmp_path / "operation.lock")
+        link.symlink_to(target)
+
+        with exclusive_lock(link, timeout=0) as outer:
+            outer.unwrap()
+            with exclusive_lock(target, timeout=0) as inner:
+                inner.unwrap()
+            with pytest.raises(Timeout), FileLock(target, timeout=0, preserve_lock_file=True):
+                pytest.fail("The alias must still hold the target lock")
+        assert link.is_symlink()
+        assert target.is_file()
+        with FileLock(target, timeout=0, preserve_lock_file=True):
+            pass
+
+    @pytest.mark.parametrize("linked", [False, True])
+    def test_nonregular_file_is_preserved(self, tmp_path: Path, linked: bool) -> None:
         path = ResolvedProjectPath(tmp_path / "operation.lock")
-        if kind == "directory":
-            path.mkdir()
+        if linked:
+            path.symlink_to(tmp_path, target_is_directory=True)
         else:
-            target = tmp_path / "target"
-            target.write_text("unrelated")
-            path.symlink_to(target)
+            path.mkdir()
         with exclusive_lock(path, timeout=0) as result:
             problem = result.unwrap_err()[0]
             assert isinstance(problem, errors.AccessFailed)
             assert problem.path == path
-        assert path.is_symlink() if kind == "symlink" else path.is_dir()
+        assert path.is_dir()
+        assert path.is_symlink() == linked
+
+    def test_link_loop_returns_the_filesystem_failure(self, tmp_path: Path) -> None:
+        path = ResolvedProjectPath(tmp_path / "operation.lock")
+        path.symlink_to(path)
+
+        with exclusive_lock(path, timeout=0) as result:
+            [problem] = result.unwrap_err()
+            assert isinstance(problem, errors.AccessFailed)
+            assert problem.path == path
+            assert isinstance(problem.cause, OSError)
+        assert path.is_symlink()
 
     def test_parent_failure_retains_cause(self, tmp_path: Path) -> None:
         parent = tmp_path / "parent"

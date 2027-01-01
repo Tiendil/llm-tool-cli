@@ -3,7 +3,7 @@ import json
 import pydantic
 import pytest
 
-from llm_tool_cli.core.entities import BaseEntity, CheckedId, Identifier, Slug
+from llm_tool_cli.core.entities import BaseEntity, CheckedId, Identifier, Slug, VariableName
 from llm_tool_cli.core.errors import FieldValidationError, InvalidIdentifierFormat
 
 
@@ -238,6 +238,14 @@ class _BracketId(Identifier):
     extra_chars = "]-"
 
 
+class _Reference(_QualifiedId):
+    prefix = "$"
+
+
+class _ScopedId(Identifier):
+    prefix = "ns."
+
+
 class TestIdentifier:
     @pytest.mark.parametrize(
         "id_type,value",
@@ -248,6 +256,25 @@ class TestIdentifier:
         for identifier in (id_type(value), id_type.parse(value).unwrap()):
             assert isinstance(identifier, id_type)
             assert identifier == value
+            assert identifier.name == value
+
+    @pytest.mark.parametrize(
+        "id_type,value,name",
+        [(VariableName, "$_Task2", "_Task2"), (_Reference, "$A.b-2", "A.b-2"), (_ScopedId, "ns.name_2", "name_2")],
+    )
+    def test_name__excludes_the_literal_prefix_preserved_in_strings_and_json(
+        self, id_type: type[Identifier], value: str, name: str
+    ) -> None:
+        adapter = pydantic.TypeAdapter(id_type)
+        validated = adapter.validate_python(value)
+        encoded = adapter.dump_json(validated)
+
+        assert id_type.is_valid(value)
+        assert json.loads(encoded) == value
+        for identifier in (id_type(value), id_type.parse(value).unwrap(), validated, adapter.validate_json(encoded)):
+            assert isinstance(identifier, id_type)
+            assert str(identifier) == value
+            assert identifier.name == name
 
     @pytest.mark.parametrize("value", ["", "1a", "a.b", "a-b", " a", "a\n", "a b", "é", "aé", "a９"])
     def test_new__rejects_invalid_spelling(self, value: str) -> None:
@@ -266,10 +293,24 @@ class TestIdentifier:
             (_BracketId, _QualifiedId("a.b")),
             (_SimpleId, _QualifiedId("a.b")),
             (Identifier, _QualifiedId("a.b")),
+            (VariableName, "name"),
+            (VariableName, "$task.id"),
+            (VariableName, "$actor-id"),
+            (_Reference, _QualifiedId("a.b")),
+            (_Reference, "$"),
+            (_Reference, "$$name"),
+            (_Reference, "$.name"),
+            (_Reference, "$9name"),
+            (_Reference, "$a/b"),
+            (_ScopedId, "nsXname"),
+            (_ScopedId, "ns.a.b"),
+            (_QualifiedId, _Reference("$a.b")),
         ],
     )
     def test_parse__reports_invalid_text_for_target_type(self, id_type: type[Identifier], value: str) -> None:
-        expected = InvalidIdentifierFormat(id_type=id_type.__name__, value=value, extra_chars=id_type.extra_chars)
+        expected = InvalidIdentifierFormat(
+            id_type=id_type.__name__, value=value, prefix=id_type.prefix, extra_chars=id_type.extra_chars
+        )
         adapter = pydantic.TypeAdapter(id_type)
 
         assert not id_type.is_valid(value)
@@ -284,6 +325,16 @@ class TestIdentifier:
         assert failure.diagnostic == expected
         with pytest.raises(pydantic.ValidationError):
             adapter.validate_json(json.dumps(value))
+
+    def test_parse__reports_a_prefix_only_when_required(self) -> None:
+        [reference] = _Reference.parse("name").unwrap_err()
+        [ordinary] = _QualifiedId.parse("9name").unwrap_err()
+
+        assert reference.as_record()["prefix"] == "$"
+        assert "$" in reference.format_message()
+        assert any("$" in fix.format(error=reference) for fix in reference.ways_to_fix)
+        assert "prefix" not in ordinary.as_record()
+        assert any("Start with an ASCII letter" in fix.format(error=ordinary) for fix in ordinary.ways_to_fix)
 
     @pytest.mark.parametrize("value", [b"name", 42, None])
     def test_is_valid__rejects_non_strings(self, value: object) -> None:

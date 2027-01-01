@@ -2,78 +2,80 @@
 
 ## Goal of the document
 
-This document describes disposable cache storage, coordinated access, and cleanup at the library caller boundary.
+This document describes cache entries, named locks and cleanup.
 
 ## Scope
 
-This specification applies to shared filesystem cache operations.
-Application-specific payload validity, refresh policy, and command selection are out of scope.
-Protection of subprocesses that outlive the process holding cache access is out of scope.
+This specification covers project and global caches on disk.
+Applications decide what to cache and when to refresh it.
 
 ## Cache entries
 
-Cache-root selection MUST follow Cache roots under Tool storage locations in `specs/behavior/paths.md`.
+Cache locations MUST follow the [cache root rules](./paths.md#cache-roots).
 Each tool MUST have its own cache root separate from persistent state.
-Supplying cache settings MUST NOT itself create storage or acquire exclusive access.
+Selecting a root MUST NOT create storage or acquire locks.
 An existing root accessed for cached data MUST be a directory.
 Missing directories MUST be created only when an operation needs to store cache data.
-Entry acquisition MUST return a location satisfying Filesystem containment in `specs/behavior/paths.md`, using the selected cache root as the supplied root.
+Entry paths MUST satisfy [filesystem containment](./paths.md#filesystem-containment) under the cache root.
 
 Each cache root MUST support two kinds of entries.
 
 - `projects/<project-root-hash>/` MUST isolate each project by the [path hash](./paths.md#path-hashing) of its resolved root.
 - `global/` MUST be shared across projects and accessible without an active project.
 
-Acquiring an entry MUST NOT create other entries.
-Callers MAY organize the contents freely but MUST preserve the reserved `identity.toml` marker.
-Before reuse, replacement or removal, the library MUST verify ownership against the entry's root-relative location.
-A matching directory name or a marker copied from another location MUST NOT establish ownership.
-A conflict with unrelated content at a required entry location MUST fail without overwriting or deleting that content.
-Data belonging to one identity MUST NOT satisfy a request for another.
-Repeated acquisition of the same identity in the same cache MUST reuse its owned entry without replacing its contents.
+Each project operation MUST use the [active project](./config.md#project-scopes) at the time of the call.
+Opening an entry MUST NOT lock it or create other entries.
+Concurrent calls that create the same entry MUST return the same verified directory on success.
+Reopening an entry MUST preserve its contents.
+Opening an entry MUST follow symlinks to its directory or marker and return the entry path under the cache root.
 
-Failed preparation MAY leave partial data.
-Entry acquisition MUST establish storage ownership without claiming that caller-provided payloads are complete or valid.
-Callers MUST establish payload validity before using cached content.
+The library MUST verify the `identity.toml` ownership marker against the entry's path relative to the cache root before reuse, replacement or deletion.
+A directory name alone or a marker naming another entry MUST NOT establish ownership.
+Opening a conflicting entry MUST fail without changing unrelated data.
+Callers MUST preserve the marker and lock files.
 
-## Exclusive access
+Failed setup MAY leave partial data.
+Ownership does not guarantee that cached data is complete or valid.
+Callers MUST check the data before using it.
 
-All operations using the same effective cache root MUST coordinate exclusive access across its entries.
-Different effective cache roots MUST have independent coordination.
-Entry acquisition MUST obtain exclusive access before inspecting or changing cached data and retain it throughout the caller's protected use.
-Callers MUST retain protected access for the full lifetime of their use of cached data, including subprocess access while the holding process remains running.
+## Named locks
 
-Acquisition MUST honor the caller-supplied wait timeout and proceed if access becomes available within that period.
-Expiration MUST fail with a diagnostic identifying the effective root and acquisition timeout.
-Waiting for or failing to obtain exclusive access MUST NOT modify cached payloads.
-Other acquisition failures MUST retain the applicable filesystem diagnostic information.
+Each cache entry MUST support exclusive named locks.
+Different files MUST have independent locks.
+A symlink and its target MUST share the same lock.
+Lock names MUST be [single path segments](./paths.md#standalone-segments).
+The library MUST create or verify the entry before opening the lock file.
+The file `<name>.lock` MUST stay [inside the entry](./paths.md#filesystem-containment).
 
-Normal completion, failure, or process termination MUST release exclusive access once protected use has ended, without requiring removal of stale coordination files.
-Retained coordination data MUST NOT by itself indicate that the cache is in use.
+The library MUST wait until the lock becomes available or the caller's timeout expires.
+A zero timeout MUST fail immediately if the lock is busy.
+Timeout errors MUST identify the lock file and timeout.
+Waiting or failing to acquire a lock MUST leave cached data unchanged.
 
-**Example:** While one process uses an entry, another process cannot acquire a different entry under the same root.
-Cleanup also waits for protected use to end, but retained coordination files alone do not block it.
+The same thread MUST be able to acquire a lock repeatedly.
+The library MUST release the lock when the outermost scope exits, including on failure.
+Process termination MUST release the lock.
+A lock file alone MUST NOT block acquisition.
 
 ## Cleanup
 
 Cleanup MUST operate locally without network access or application-specific payload processing.
-Callers MUST be able to target one resolved project root, the global entry alone, or all entries including those for deleted projects.
-Cleanup MUST remove all verified entries in scope and preserve everything else.
+Callers MUST be able to clean the active project's entry, the global entry or all entries, including those for deleted projects.
+Global and full cleanup MUST work without an active project.
+Cleanup MUST skip `projects/` if it is a symlink.
+It MUST skip entries whose directory or `identity.toml` is a symlink.
+It MUST remove all other verified entries in scope, including their lock files.
+It MUST preserve the cache root and all other data.
 It MUST NOT require loading configuration or inspecting entries outside that scope.
-Cleanup MUST NOT follow symlinks within cached data to delete their targets.
+When removing an entry, cleanup MUST delete symlinks without following them.
 
-If the root is absent, cleanup MUST succeed without creating the root or coordination data and indicate that no entries were removed.
-For an existing root, cleanup MUST follow Exclusive access above before inspecting disposable data and retain that access until deletion ends.
-Other processes using that root MUST NOT begin protected access to data being deleted.
+Cleanup MUST NOT acquire or wait for locks.
+Callers MUST wait until the selected entries are idle.
 Cleanup MUST report whether it removed any entries.
-An empty selection MUST succeed without reporting a removal.
-Cleanup MUST preserve the root and any coordination data needed for continued access.
-Inspection or deletion failures MUST fail explicitly without reporting successful complete cleanup or selecting another root.
-If deletion fails after removing some data, diagnostics MUST identify the possibility of partial cleanup rather than imply rollback.
-Remaining owned data MUST remain eligible for a later cleanup attempt.
-
-**Example:** Cleaning one project's entry twice reports a removal only the first time.
-The global entry, other projects' entries, and unrelated notes remain available.
+If no entries match, cleanup MUST succeed without creating anything.
+If inspection or deletion fails, cleanup MUST report the failure.
+After a partial deletion, the diagnostic MUST warn that some data may be gone.
+Callers MUST be able to retry cleanup of the remaining entries.
 
 ## Failures
 

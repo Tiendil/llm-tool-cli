@@ -89,10 +89,12 @@ Unadapted framework parsing MUST retain its diagnostics.
 
 ## Invocation context
 
-Command setup MUST expose the effective protocol and a resolved absolute cache location without requiring callers to access a framework context or an active project.
-Every executing command MUST receive the explicit cache override or the default location; there MUST be no unprepared cache-location state within an active invocation.
-Failed cache-location selection MUST prevent command execution, preserve the caller's runtime and output state, and report unchanged diagnostics under the selected protocol.
-The cache location MUST remain available through execution and output delivery without creating storage merely by exposing the location.
+Command setup MUST make the selected protocol and cache available through output delivery.
+Callers MUST be able to access both without a framework context or an active project.
+The [cache root](#cache-directory-option) MUST resolve to an absolute path.
+If resolution fails, setup MUST stop before execution and preserve the caller's runtime and output state.
+Setup MUST report the original diagnostics in the selected protocol.
+
 Commands using an existing project MUST complete [discovery](./config.md#discovery) from the invocation working directory and optional `--config` path before project-dependent work.
 They MAY skip configuration loading.
 Discovery failure MUST stop that work and preserve the original diagnostics in the selected protocol.
@@ -158,12 +160,12 @@ Application-specific runtime preparation MUST NOT be required.
 ## Cache cleanup command
 
 Registration MUST expose one `clean` command directly on the supplied application without adding a command group.
-Callers MUST be able to supply command help and select the cache using the invocation's effective settings.
+Callers MUST be able to supply command help.
 Help MUST describe the default and both flags.
 The command MUST accept no positional arguments and require no confirmation.
-It MUST apply [cleanup](./cache.md#cleanup) without reading configuration contents.
+It MUST [clean the invocation's cache](./cache.md#cleanup) without reading configuration contents.
 
-- `clean` MUST make the current project available to the cache factory and clear only that project's entry.
+- `clean` MUST discover the current project and clear only that project's entry.
 - `clean --global` MUST clear only the global entry.
 - `clean --all` MUST clear the global entry and all project entries.
 

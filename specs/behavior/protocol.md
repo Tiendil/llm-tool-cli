@@ -232,10 +232,19 @@ Automation MUST preserve journal strings with JSON escaping.
 Journal flags MUST NOT replace a cell's own presentation with compact formatting.
 
 External command processors MUST run argument lists directly without shells and capture output.
-Whole braced arguments MUST use record-dictionary fields; embedded placeholders MUST remain literal.
-Missing/null fields MUST become position-preserving empty arguments without declarations.
-Dates/times MUST use ISO format; other values MUST stringify.
+Journal commands MUST receive empty standard input without consuming the caller's input.
+
+Each argument starting with `$` MUST name one record field, such as `$message`.
+The name after `$` is case-sensitive and MUST match `[A-Za-z_][A-Za-z0-9_]*`.
+The processor MUST replace each reference once and pass other arguments unchanged.
+It MUST convert nulls to empty arguments, dates and times to ISO strings, and other values to strings.
 Destination processors MAY format those values without mutating records.
-Empty commands MUST return an invalid-command configuration diagnostic.
+
+The processor MUST report the following configuration errors before execution.
+
+- An empty command or executable.
+- An argument containing NUL.
+- A malformed reference or a missing field.
+
 OS execution failures/nonzero exits MUST return a distinct command-execution diagnostic with command, available return code, and diagnostic details.
 Successful subprocess stdout MUST NOT be copied to console.

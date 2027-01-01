@@ -16,7 +16,6 @@ from llm_tool_cli.config import BaseConfig
 from llm_tool_cli.config import errors as config_errors
 from llm_tool_cli.config import load_project_config, project_context
 from llm_tool_cli.config.project import ProjectConfig, project_config
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.entities import ExitCode, ToolName
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, UnwrapError
@@ -31,6 +30,8 @@ from llm_tool_cli.protocol.cell_shortcuts import info, operation_succeeded
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from llm_tool_cli.protocol.logic_cells.warning import WarningCell
 from llm_tool_cli.protocol.tests.helpers import assert_error_cells
+from llm_tool_cli.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.tool_cache import ToolCache
 
 __all__ = ["isolated_settings"]
 
@@ -124,7 +125,7 @@ class TestCommandContext:
             def _render(self, cells: list[LogicCell]) -> str:
                 assert project_config.get() == project
                 assert runtime_config.get().protocol == Protocol.automation
-                assert runtime_config.get().cache_dir == cache
+                assert runtime_config.get().cache.root == cache
                 rendered.append(cells)
                 return super()._render(cells)
 
@@ -135,7 +136,7 @@ class TestCommandContext:
             with command_context(context) as command:
                 context.with_resource(project_context(cwd=PathInput(Path.cwd()), path=command.config_input)).unwrap()
                 assert project_config.get() == project
-                context.with_resource(runtime_config.scope(runtime_config.get().replace(cache_dir=cache)))
+                context.with_resource(runtime_config.scope(runtime_config.get().replace(cache=ToolCache(root=cache))))
                 context.with_resource(active_output.scope(ProjectEmitter(stream=stream)))
                 active_output.get().emit([WarningCell(message="A warning")]).unwrap()
                 active_output.get().emit([operation_succeeded("Completed")]).unwrap()
@@ -144,7 +145,9 @@ class TestCommandContext:
                     raise failure
 
         previous_output = CollectingEmitter()
-        previous_runtime = RuntimeConfig(protocol=Protocol.llm, cache_dir=CacheRootPath(tmp_path / "outer-cache"))
+        previous_runtime = RuntimeConfig(
+            protocol=Protocol.llm, cache=ToolCache(root=CacheRootPath(tmp_path / "outer-cache"))
+        )
         previous_project = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "outer.toml"))
         with (
             active_output.scope(previous_output),
@@ -177,7 +180,7 @@ class TestCommandContext:
 
         missing = tmp_path / "missing.toml"
         previous = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "outer.toml"))
-        runtime = RuntimeConfig(protocol=Protocol.llm, cache_dir=CacheRootPath(tmp_path / "outer-cache"))
+        runtime = RuntimeConfig(protocol=Protocol.llm, cache=ToolCache(root=CacheRootPath(tmp_path / "outer-cache")))
         emitter = CollectingEmitter()
         emitter.emit([info("Outer output")]).unwrap()
         with project_config.scope(previous), runtime_config.scope(runtime), active_output.scope(emitter):
@@ -254,7 +257,7 @@ class TestCommandContext:
             root.params["cache_dir"] = cache_input
             with typer.Context(TyperCommand("version"), parent=root) as context:
                 with command_context(context):
-                    assert runtime_config.get().cache_dir == expected
+                    assert runtime_config.get().cache.root == expected
                     assert not project_config.is_set()
         assert discovery.call_count == (1 if cache_input is None else 0)
         assert not list(tmp_path.iterdir())
@@ -266,7 +269,7 @@ class TestCommandContext:
         initialize(name=ToolName("test"))
         failures: EnvironmentErrors = [InvalidArguments(reason="first"), InvalidArguments(reason="second")]
         mocker.patch("llm_tool_cli.cli.context.resolve_cache_root", return_value=Err(failures))
-        previous = RuntimeConfig(protocol=Protocol.llm, cache_dir=CacheRootPath(tmp_path / "outer"))
+        previous = RuntimeConfig(protocol=Protocol.llm, cache=ToolCache(root=CacheRootPath(tmp_path / "outer")))
         emitter = CollectingEmitter()
         emitter.emit([info("pending outer output")]).unwrap()
         with runtime_config.scope(previous), active_output.scope(emitter):

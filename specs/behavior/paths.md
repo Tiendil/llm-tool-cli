@@ -18,8 +18,8 @@ Canonical identifiers MUST NOT contain `.` or `..` segments.
 Identifiers MAY refer to files, directories, or locations that do not yet exist.
 Identifier validity MUST NOT depend on the target's kind or a filename extension.
 Consumers own any additional target-kind, existence, or extension requirements.
-Path identity MUST be based on the canonical identifier rather than the original input spelling.
-Inputs that normalize to the same canonical identifier MUST identify the same project path.
+Inputs with the same canonical identifier MUST identify the same project path.
+Different canonical identifiers MUST remain distinct even when they point to the same file.
 
 **Example:** `@/LICENSE`, `@/assets`, and `@/notes/Заметки проекта.md` are valid canonical identifiers, regardless of whether their targets exist.
 
@@ -84,28 +84,22 @@ A canonical identifier alone MUST NOT be treated as proof of filesystem containm
 
 ## Mixed path normalization
 
-Normalization of an identifier or filesystem input MUST resolve the supplied project root before processing the input.
-Root resolution failures MUST take precedence over input normalization and target resolution failures.
-
 Empty textual inputs MUST be rejected with an invalid-path failure whose `path` field is empty, regardless of the supplied directory base.
 An empty input MUST NOT identify that base.
 An explicit `.` MUST retain ordinary relative filesystem path semantics, and whitespace MUST NOT be removed from non-empty inputs.
 
 **Example:** With root `/project` and directory base `/project/nested`, `""` is invalid while `.` produces `@/nested`.
 
-Inputs starting with `@` MUST use lexical identifier normalization, including rejection of a missing `@/` prefix.
-After lexical normalization, this branch MUST check filesystem containment and reject symbolic links below the resolved project root, without requiring an existing target.
-An explicit filesystem base MUST NOT affect this branch.
+Inputs starting with `@` MUST use [identifier normalization](#normalization) regardless of the root or directory base.
 
 Other inputs MUST be interpreted as filesystem paths, with home markers expanded before resolution.
 Absolute filesystem inputs MUST be resolved directly.
-Relative filesystem inputs MUST use the supplied directory base, or the resolved project root when no base is supplied.
+Relative paths MUST use the supplied directory base, which defaults to the project root.
 A relative directory base MUST itself be relative to the process current working directory.
 Callers that use a source file as the reference point MUST supply its containing directory as the base without rewriting the input into an identifier first.
 The root and directory base MUST NOT undergo home expansion.
 
-Filesystem inputs MUST pass containment resolution before conversion to a canonical identifier.
-They MUST NOT require an existing target or a particular filesystem kind.
+Filesystem paths MUST pass [containment](#filesystem-containment) before conversion to a canonical identifier.
 Containment failures MUST identify the filesystem candidate formed after home expansion and base selection.
 
 **Example:** With root `/home/user/project` and home directory `/home/user`, `~/project/file` produces `@/file`, while `~/elsewhere/file` fails containment.
@@ -114,21 +108,18 @@ With an explicit base `/home/user/project/nested`, `file` produces `@/nested/fil
 
 ## Mixed path resolution
 
-Resolution of an identifier or filesystem input MUST resolve the supplied project root before processing the input.
-Root resolution failures MUST take precedence over input rejection, home expansion, and target resolution failures.
-Successful resolution MUST produce an absolute filesystem path at or below the resolved root.
+Resolution MUST return an absolute path [within the supplied root](#filesystem-containment).
 Rejected input MUST produce a failure rather than a successful absence.
 Empty textual inputs MUST be rejected with an invalid-path failure whose `path` field is empty.
 
-Inputs starting with `@` MUST use root-anchored resolution, including lexical normalization before filesystem resolution and rejection of a missing `@/` prefix.
+Inputs starting with `@` MUST use [root-anchored resolution](#root-anchored-resolution).
 Other inputs MUST be interpreted as filesystem paths with home markers expanded before resolution.
-Relative filesystem inputs MUST use the resolved project root as their base.
+Relative paths MUST use the project root as their base.
 The root MUST NOT undergo home expansion.
 
 Absolute filesystem inputs MUST be accepted by default.
 Callers MUST be able to disable absolute filesystem inputs; this restriction MUST apply after home expansion and MUST NOT reject root-anchored identifiers.
 An input rejected by this restriction MUST use the original textual input in its invalid-path diagnostic.
-Accepted inputs MUST enforce filesystem containment without requiring an existing target or a particular filesystem kind.
 Lexical, home-expansion, and filesystem failures MUST preserve their respective diagnostics.
 
 **Example:** With root and home directory `/project`, both `@/file` and `~/file` resolve to `/project/file` by default.
@@ -155,34 +146,25 @@ Project cache entries and project operation locks MUST use the same hash of the 
 
 ## Root-anchored resolution
 
-Resolving a root-anchored identifier inside an already resolved project root MUST first apply lexical identifier normalization, then resolve the normalized path at or below that root with filesystem containment enforcement.
-The supplied root MUST determine the base independently of the current working directory.
-Resolution MUST NOT expand home markers or require the target to exist or have a particular filesystem kind.
-Lexical normalization failures and filesystem containment or resolution failures MUST preserve their respective diagnostics.
-
-**Example:** `@/a/../b` resolves to `b` below the supplied root.
-If `a` is a symlink, normalization removes `a/..` before filesystem resolution, while resolving `@/a/b` rejects that symlink without following it.
+Resolution MUST join the [normalized identifier's components](#normalization) to the supplied absolute root.
+The result MUST pass [containment](#filesystem-containment) without home expansion or filesystem access.
 
 ## Filesystem containment
 
-Resolving a supplied filesystem path inside an already resolved project root MUST produce an absolute path at or below that root or report a failure.
-Resolution MUST reject any symbolic link encountered below the resolved project root before following it, including links to internal targets, broken links, and loops.
-This check MUST include intermediate path components and filesystem-input components followed by `..`.
-Symlinks used to select the project root or its ancestors MAY be resolved; they MUST NOT hide a symbolic link below that root.
-Resolution MUST resolve parent-directory segments and enforce containment.
-It MUST accept the root itself and reject targets outside the root.
-It MUST NOT require the target to exist or have a particular filesystem kind.
+Containment MUST compare absolute paths after collapsing `.` and `..` without following symlinks.
+It MUST accept the root and its descendants and reject all other paths.
+It MUST NOT inspect the target or require it to exist.
 
 Relative filesystem paths MUST use the process current working directory as their base.
 Callers that require another base MUST combine that base with the input before requesting containment resolution.
 Containment resolution MUST NOT interpret `@/` identifiers or expand home markers.
 
-**Example:** If `/workspace/project/link` points outside `/workspace/project`, resolving a path through `link` fails containment even though its supplied filesystem path starts with the project root.
+**Example:** If `/project/docs` links to `/shared`, `/project/docs/a.md` becomes `@/docs/a.md`.
+The direct path `/shared/a.md` is outside the project.
 
 ## Resolved path identifiers
 
-Conversion to a canonical identifier MUST accept a filesystem path already resolved and checked at or below the supplied resolved project root.
-The caller MUST supply the same root used for that containment check.
+Callers MUST supply an absolute root and a path already [checked for containment](#filesystem-containment) under that root.
 Conversion MUST return the path relative to that root with an `@/` prefix and `/` separators, preserving all segment text.
 The root itself MUST convert to `@/`.
 It MUST return the identifier directly, with no expected failure outcome for inputs satisfying these preconditions.
@@ -244,7 +226,6 @@ A non-match MUST be distinguishable from a rejected pattern.
 Callers MUST supply a resolved [project root](#project-root-resolution) and a parsed [project glob](#glob-patterns) for file enumeration.
 Enumeration MUST treat the root as a literal filesystem location.
 Callers MAY reuse both inputs across enumerations, and each enumeration MUST reflect the current filesystem contents.
-A symbolic link reached in the normalized literal prefix MUST produce an invalid-path diagnostic identifying the link.
 
 **Example:** The pattern `guides/../*.md` normalizes to `@/*.md` and enumerates root-level Markdown files without inspecting `guides`.
 
@@ -254,13 +235,12 @@ The pattern `**/*` MUST recursively select all regular files.
 Enumeration MUST NOT expose captures as additional result data.
 Files MUST be returned in lexicographic path-component order, with duplicates from recursive patterns removed.
 
-Enumeration MUST skip symbolic links reached by matching a wildcard or by descending below a wildcard-selected directory.
-It MUST skip these links without following their targets, including:
+Enumeration MUST follow file and directory symlinks even outside the root.
+It MUST skip broken links and symlink loops.
+During recursive matching, the search MUST skip directories already on the current branch.
+If requested, the search MUST report those directory paths only after it succeeds.
 
-- file links.
-- directory links.
-- broken links.
-- cycles.
+**Example:** If `one` and `two` link to the same directory containing `a.md`, `**/*.md` finds both `@/one/a.md` and `@/two/a.md`.
 
 Missing search locations and non-directory search prefixes MUST produce no matches.
 Directories and other non-regular files MUST NOT appear in results.
@@ -269,8 +249,7 @@ Consumer-specific extension checks, configured search-directory order, and domai
 
 ## Filesystem path identifiers
 
-Conversion of a supplied filesystem path and filesystem root to a canonical identifier MUST resolve the root first, enforce filesystem containment of the path, and return the resolved path's identifier.
-Neither input needs to have been resolved by the caller.
+Conversion MUST check [filesystem containment](#filesystem-containment) and return the normalized path's identifier.
 Relative roots and paths MUST each use the process current working directory as their base; the supplied root MUST NOT implicitly become the base of a relative path.
 Conversion MUST NOT:
 
@@ -279,7 +258,6 @@ Conversion MUST NOT:
 - require an existing target.
 - require a particular filesystem kind.
 
-Root resolution failures MUST take precedence over target resolution and containment failures.
 Failures MUST retain the diagnostics of the failed resolution or containment operation.
 
 **Example:** With the working directory `/workspace`, a filesystem path `project/notes.md` and root `project` produce `@/notes.md`, while the path `notes.md` is outside that root.
@@ -304,20 +282,12 @@ Failures after selecting a location MUST NOT cause another location to be select
 
 State-location selection MUST use the platform's per-user application state directory for the supplied tool name.
 Unavailable or non-absolute platform locations MUST fail without selecting an alternative coordination location.
-Child-path resolution MUST accept only relative filesystem paths and enforce Filesystem containment above against the selected state root.
-It MUST NOT create directories or require the child to exist.
-
-**Example:** Resolving a missing child such as `projects/demo/operation.lock` identifies a contained location without creating it; a child that traverses a symlink below the state root is rejected.
+Child paths MUST be relative and pass [containment](#filesystem-containment) under the state root.
+Resolution MUST NOT create directories or require the child to exist.
 
 ## Errors
 
-The following operations MUST report rejected paths, including prohibited symbolic links, with one invalid-path diagnostic:
-
-- normalization.
-- resolution.
-- project glob parsing.
-- enumeration.
-
+Normalization, resolution and project glob parsing MUST report rejected paths with one invalid-path diagnostic.
 Its `path` field MUST contain the rejected input or, for containment failures, the supplied filesystem path.
 Consumers MUST be able to distinguish the following without parsing messages:
 

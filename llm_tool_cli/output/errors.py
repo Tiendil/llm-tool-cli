@@ -1,3 +1,6 @@
+from typing import ClassVar
+
+from llm_tool_cli.core.entities import ExitCode
 from llm_tool_cli.core.errors import EnvironmentError as BaseEnvironmentError
 
 
@@ -6,8 +9,10 @@ class EnvironmentError(BaseEnvironmentError):
 
 
 class JournalCommandConfigInvalid(EnvironmentError):
+    cli_exit_code: ClassVar[ExitCode] = ExitCode.configuration_error
     code: str = "journal_command_config_invalid"
     message: str = "Journal command config is invalid: {error.details}"
+    ways_to_fix: list[str] = ["Use a nonempty executable and reference available record fields with $name."]
     argument: str
     details: str
 

@@ -6,7 +6,6 @@ from typing import Self
 import pytest
 from pytest_mock import MockerFixture
 
-from llm_tool_cli.config.runtime import runtime_config
 from llm_tool_cli.config.tests.fixtures import project_static_settings, runtime_settings
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.core.errors import ContextValueNotSet, EnvironmentError
@@ -25,6 +24,7 @@ from llm_tool_cli.protocol.logic_cells.warning import WarningCell
 from llm_tool_cli.protocol.output_cells import HumanOutputCell
 from llm_tool_cli.protocol.output_cells.base import OutputCell, RenderContext
 from llm_tool_cli.protocol.tests.helpers import cell_payloads
+from llm_tool_cli.runtime import runtime_config
 
 __all__ = ["isolated_settings", "project_static_settings", "runtime_settings"]
 pytestmark = pytest.mark.usefixtures("project_static_settings", "runtime_settings")

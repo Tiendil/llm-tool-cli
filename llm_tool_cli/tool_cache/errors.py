@@ -15,17 +15,6 @@ class AccessFailed(EnvironmentError):
     reason: str
 
 
-class LockTimeout(AccessFailed):
-    code: str = "cache_lock_timeout"
-    message: str = "Cache {error.path} is busy: timed out after {error.timeout} seconds waiting for cache.lock."
-    reason: str = "Timed out waiting for cache.lock."
-    ways_to_fix: list[str] = [
-        "Wait for the operation using this cache to finish, then retry.",
-        "Select a separate cache directory if the other operation must continue.",
-    ]
-    timeout: float
-
-
 class CleanupFailed(AccessFailed):
     code: str = "cache_cleanup_failed"
     message: str = (

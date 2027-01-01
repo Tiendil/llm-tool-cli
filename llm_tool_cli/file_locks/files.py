@@ -13,13 +13,14 @@ def _acquire(path: ResolvedProjectPath, *, timeout: float) -> Result[BaseFileLoc
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            mode = path.lstat().st_mode
+            mode = path.stat().st_mode
         except FileNotFoundError:
             mode = None
         if mode is not None and not stat.S_ISREG(mode):
             return Err([errors.AccessFailed(path=path, reason="The coordination file must be a regular file.")])
 
-        lock = FileLock(path, preserve_lock_file=True, fallback_to_soft=False, is_singleton=True)
+        # FileLock opens with O_NOFOLLOW. Use one lock for all aliases of the target.
+        lock = FileLock(path.resolve(), preserve_lock_file=True, fallback_to_soft=False, is_singleton=True)
         lock.acquire(timeout=timeout)
     except Timeout as exc:
         return Err([errors.Timeout(path=path, timeout=timeout).with_cause(exc)])

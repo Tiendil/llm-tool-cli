@@ -1,4 +1,4 @@
-"""Project and global cache entries protected by one cache-wide process lock."""
+"""Project and global cache entries with explicit named locks."""
 
 from llm_tool_cli.tool_cache import errors
 from llm_tool_cli.tool_cache.entities import CacheCleanScope
