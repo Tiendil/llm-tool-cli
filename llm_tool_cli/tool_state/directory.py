@@ -52,7 +52,7 @@ class ToolStateDirectory:
         return Ok(cls(StateRootPath(root)))
 
     def resolve(self, relative_path: PathInput) -> Result[ResolvedProjectPath]:
-        """Resolve a relative child, rejecting escapes and symlinks below the root."""
+        """Normalize a relative path under the state root without following links."""
         if relative_path.is_absolute():
             return Err([InvalidProjectPath(path=str(relative_path))])
         return resolve_inside_project(self.root / relative_path, ProjectRootPath(self.root))

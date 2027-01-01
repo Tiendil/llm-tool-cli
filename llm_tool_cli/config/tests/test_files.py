@@ -22,12 +22,12 @@ from llm_tool_cli.config import (
     resolve_init_config_path,
 )
 from llm_tool_cli.config.fields import ConfigVersion
+from llm_tool_cli.config.files import _config_root, _is_config_file
 from llm_tool_cli.core.entities import ExitCode, ToolName
 from llm_tool_cli.core.errors import DiagnosticValueError, EnvironmentError, EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Result
 from llm_tool_cli.core.settings import ConfigFilename, StaticConfig, static_config
 from llm_tool_cli.paths import PathInput, ProjectConfigPath
-from llm_tool_cli.paths.errors import InvalidProjectPath
 
 
 @pytest.fixture
@@ -40,6 +40,43 @@ def config_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setitem(sys.modules, package, importlib.util.module_from_spec(spec))
     (tmp_path / "fixtures").mkdir()
     return package
+
+
+class TestConfigRoot:
+    def test_resolves_links_before_missing_directories(self, tmp_path: Path) -> None:
+        alias = tmp_path / "alias"
+        alias.symlink_to(tmp_path)
+        root = alias / "missing"
+
+        assert _config_root(root, errors.DiscoveryFailed, root).unwrap() == tmp_path / "missing"
+
+    @pytest.mark.parametrize("diagnostic", [errors.DiscoveryFailed, errors.PathResolutionFailed])
+    def test_reports_loop_against_the_supplied_input(
+        self, tmp_path: Path, diagnostic: type[errors.DiscoveryFailed | errors.PathResolutionFailed]
+    ) -> None:
+        loop = tmp_path / "loop"
+        loop.symlink_to(loop)
+        path = loop / "config.toml" if diagnostic == errors.PathResolutionFailed else loop
+
+        (failure,) = _config_root(loop, diagnostic, path).unwrap_err()
+
+        assert isinstance(failure, diagnostic)
+        assert failure.path == path
+        assert isinstance(failure.cause, (OSError, RuntimeError))
+        assert failure.reason == str(failure.cause)
+
+
+class TestIsConfigFile:
+    def test_checks_the_link_target(self, tmp_path: Path) -> None:
+        target = tmp_path / "target"
+        link = tmp_path / "config.toml"
+        link.symlink_to(target)
+
+        assert not _is_config_file(link)
+        target.touch()
+        assert _is_config_file(link)
+        assert not _is_config_file(target / "child")
+        assert not _is_config_file(tmp_path)
 
 
 class TestFindConfig:
@@ -66,7 +103,7 @@ class TestFindConfig:
 
     def test_searches_filesystem_root(self, tmp_path: Path, mocker: MockerFixture) -> None:
         root_config = Path(tmp_path.anchor) / "config.toml"
-        mocker.patch.object(Path, "is_file", autospec=True, side_effect=lambda path: path == root_config)
+        mocker.patch("llm_tool_cli.config.files._is_config_file", side_effect=lambda path: path == root_config)
 
         assert find_config("config.toml", tmp_path).unwrap() == root_config
 
@@ -78,7 +115,7 @@ class TestFindConfig:
             assert find_config("config.toml", Path(".")).unwrap() == config_path
 
     @pytest.mark.parametrize("target_kind", ["file", "missing", "loop", "directory"])
-    def test_rejects_symlink_without_falling_back_to_parent(self, tmp_path: Path, target_kind: str) -> None:
+    def test_selects_link_to_a_file_and_skips_links_to_non_files(self, tmp_path: Path, target_kind: str) -> None:
         nested = tmp_path / "nested"
         nested.mkdir()
         (tmp_path / "config.toml").touch()
@@ -90,7 +127,8 @@ class TestFindConfig:
             target.mkdir()
         config_path.symlink_to(target)
 
-        assert find_config("config.toml", nested).unwrap_err() == [InvalidProjectPath(path=str(config_path))]
+        expected = config_path if target_kind == "file" else tmp_path / "config.toml"
+        assert find_config("config.toml", nested).unwrap() == expected
 
     def test_accepts_start_directory_alias(self, tmp_path: Path) -> None:
         root = tmp_path / "project"
@@ -113,7 +151,7 @@ class TestFindConfig:
         assert isinstance(caught.cause, OSError)
 
     def test_inspection_failure(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        mocker.patch.object(Path, "is_file", side_effect=PermissionError("access denied"))
+        mocker.patch.object(Path, "stat", side_effect=PermissionError("access denied"))
 
         caught = find_config("config.toml", tmp_path).unwrap_err()[0]
         assert isinstance(caught, errors.DiscoveryFailed)
@@ -138,14 +176,14 @@ class TestResolveConfigPath:
             assert resolve_config_path(Path("custom.toml"), Path("nested")).unwrap() == tmp_path / "nested/custom.toml"
 
     @pytest.mark.parametrize("target_kind", ["file", "missing", "loop"])
-    def test_rejects_symlinks(self, tmp_path: Path, target_kind: str) -> None:
+    def test_preserves_the_final_link_without_inspecting_its_target(self, tmp_path: Path, target_kind: str) -> None:
         link = tmp_path / "custom.toml"
         target = link if target_kind == "loop" else tmp_path / "target.toml"
         if target_kind == "file":
             target.touch()
         link.symlink_to(target)
 
-        assert resolve_config_path(link, tmp_path).unwrap_err() == [InvalidProjectPath(path=str(link))]
+        assert resolve_config_path(link, tmp_path).unwrap() == link
 
     def test_accepts_containing_directory_alias(self, tmp_path: Path) -> None:
         root = tmp_path / "project"
@@ -176,15 +214,16 @@ class TestResolveConfigPath:
         assert isinstance(caught.cause, RuntimeError)
         assert caught.reason == str(caught.cause)
 
-    def test_reported_symlink_loop(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        link = tmp_path / "loop"
-        mocker.patch.object(Path, "resolve", side_effect=RuntimeError("symlink loop"))
+    def test_reports_a_loop_in_the_containing_directory(self, tmp_path: Path) -> None:
+        parent = tmp_path / "loop"
+        parent.symlink_to(parent)
+        path = parent / "config.toml"
 
-        caught = resolve_config_path(link, tmp_path).unwrap_err()[0]
+        caught = resolve_config_path(path, tmp_path).unwrap_err()[0]
         assert isinstance(caught, errors.PathResolutionFailed)
 
         assert caught.code == "config_path_resolution_failed"
-        assert caught.path == link
+        assert caught.path == path
         assert isinstance(caught.cause, (OSError, RuntimeError))
 
     def test_filesystem_failure(self, tmp_path: Path, mocker: MockerFixture) -> None:
@@ -238,7 +277,7 @@ class TestResolveInitConfigPath:
         assert selected == tmp_path / "nested/config.toml"
 
     @pytest.mark.parametrize("explicit", [False, True])
-    def test_rejects_symlink_without_modifying_existing_target(self, tmp_path: Path, explicit: bool) -> None:
+    def test_selects_symlink_without_modifying_existing_target(self, tmp_path: Path, explicit: bool) -> None:
         target = tmp_path / "target.toml"
         target.write_text("original", encoding="utf-8")
         link = ProjectConfigPath(tmp_path / "config.toml")
@@ -246,7 +285,7 @@ class TestResolveInitConfigPath:
 
         result = resolve_init_config_path("config.toml", path=link if explicit else None, cwd=PathInput(tmp_path))
 
-        assert result.unwrap_err() == [InvalidProjectPath(path=str(link))]
+        assert result.unwrap() == link
         assert target.read_text(encoding="utf-8") == "original"
         assert link.is_symlink()
 
@@ -289,7 +328,10 @@ class TestInitializeConfig:
             path=path if explicit else None,
         )
 
-        assert result.unwrap_err() == [InvalidProjectPath(path=str(path))]
+        [failure] = result.unwrap_err()
+        assert isinstance(failure, errors.AlreadyExists)
+        assert failure.path == path
+        assert isinstance(failure.cause, FileExistsError)
         assert path.is_symlink()
         assert not target.exists()
 
@@ -469,7 +511,7 @@ class TestLocateConfig:
         assert locate_config("config.toml", path=Path("~/custom.toml"), cwd=tmp_path).unwrap() == home / "custom.toml"
 
     @pytest.mark.parametrize("explicit", [False, True])
-    def test_rejects_selected_symlink(self, tmp_path: Path, explicit: bool) -> None:
+    def test_retains_selected_symlink_path(self, tmp_path: Path, explicit: bool) -> None:
         target = tmp_path / "target.toml"
         target.touch()
         nested = tmp_path / "nested"
@@ -479,7 +521,7 @@ class TestLocateConfig:
 
         result = locate_config("config.toml", cwd=nested, path=link if explicit else None)
 
-        assert result.unwrap_err() == [InvalidProjectPath(path=str(link))]
+        assert result.unwrap() == link
 
     def test_missing(self, tmp_path: Path) -> None:
         filename = f"{tmp_path.name}-missing.toml"
@@ -500,7 +542,7 @@ class TestLocateConfig:
         }
 
     def test_discovery_failure(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        mocker.patch.object(Path, "is_file", side_effect=PermissionError("access denied"))
+        mocker.patch.object(Path, "stat", side_effect=PermissionError("access denied"))
 
         caught = locate_config("config.toml", cwd=tmp_path).unwrap_err()[0]
         assert isinstance(caught, errors.DiscoveryFailed)

@@ -10,9 +10,7 @@ from pytest_mock import MockerFixture
 from llm_tool_cli.core.errors import ContextValueNotSet
 from llm_tool_cli.file_locks import errors as lock_errors
 from llm_tool_cli.file_locks.tests.helpers import held_lock
-from llm_tool_cli.paths import CacheRootPath, PathSegment, ProjectRootPath
-from llm_tool_cli.paths import errors as path_errors
-from llm_tool_cli.paths import path_hash, resolve_project_root
+from llm_tool_cli.paths import CacheRootPath, PathSegment, ProjectRootPath, path_hash, resolve_project_root
 from llm_tool_cli.tool_cache import errors
 from llm_tool_cli.tool_cache.entities import CacheMarker
 from llm_tool_cli.tool_cache.storage import _write_identity
@@ -202,7 +200,7 @@ class TestToolCache:
         assert marker.read_bytes() == content
         assert (entry / "data").read_bytes() == b"unrelated"
 
-    @pytest.mark.parametrize("kind", ["missing", "symlink", "directory"])
+    @pytest.mark.parametrize("kind", ["missing", "dangling", "directory"])
     def test_global_entry__requires_a_regular_marker_for_reuse_and_deletion(self, tmp_path: Path, kind: str) -> None:
         root = tmp_path / "cache"
         entry = root / "global"
@@ -210,8 +208,7 @@ class TestToolCache:
         (entry / "data").write_bytes(b"unrelated")
         marker = entry / "identity.toml"
         outside = tmp_path / "outside"
-        outside.write_bytes(b'llm_tool_cli_cache = "global"\n')
-        if kind == "symlink":
+        if kind == "dangling":
             marker.symlink_to(outside)
         elif kind == "directory":
             marker.mkdir()
@@ -222,13 +219,37 @@ class TestToolCache:
         assert not cache.clean_all().unwrap()
 
         assert (entry / "data").read_bytes() == b"unrelated"
-        assert outside.read_bytes() == b'llm_tool_cli_cache = "global"\n'
-        if kind == "symlink":
+        assert not outside.exists()
+        if kind == "dangling":
             assert marker.is_symlink()
         elif kind == "directory":
             assert marker.is_dir()
         else:
             assert not marker.exists()
+
+    @pytest.mark.parametrize("valid", [True, False])
+    def test_global_entry__checks_linked_marker_for_reuse_but_skips_cleanup(self, tmp_path: Path, valid: bool) -> None:
+        cache = cache_storage(tmp_path / "cache")
+        entry = cache.root / "global"
+        entry.mkdir(parents=True)
+        (entry / "data").write_bytes(b"cached")
+        target = tmp_path / "marker.toml"
+        identity = "global" if valid else "projects/" + "a" * 64
+        contents = f'llm_tool_cli_cache = "{identity}"\n'
+        target.write_text(contents, encoding="utf-8")
+        marker = entry / "identity.toml"
+        marker.symlink_to(target)
+
+        result = cache.global_entry()
+        if valid:
+            assert result.unwrap() == entry
+        else:
+            assert isinstance(result.unwrap_err()[0], errors.AccessFailed)
+        assert not cache.clean_global().unwrap()
+        assert not cache.clean_all().unwrap()
+        assert marker.is_symlink()
+        assert target.read_text(encoding="utf-8") == contents
+        assert (entry / "data").read_bytes() == b"cached"
 
     @pytest.mark.parametrize(("source", "target"), [("first", "second"), ("first", "global"), ("global", "second")])
     def test_clean_all__copied_marker_cannot_authorize_reuse_or_deletion_at_another_path(
@@ -343,7 +364,7 @@ class TestToolCache:
         other = cached_entry(root, project_root=ProjectRootPath(tmp_path / "second"))
         shared = cached_entry(root)
         cache = cache_storage(root)
-        inspected = mocker.spy(Path, "lstat")
+        inspected = mocker.spy(Path, "stat")
         listed = mocker.spy(Path, "iterdir")
 
         with selected_project(project):
@@ -361,7 +382,7 @@ class TestToolCache:
         project = cached_entry(root, project_root=ProjectRootPath(tmp_path / "project"))
         shared = cached_entry(root)
         cache = cache_storage(root)
-        inspected = mocker.spy(Path, "lstat")
+        inspected = mocker.spy(Path, "stat")
 
         assert cache.clean_global().unwrap()
         assert not cache.clean_global().unwrap()
@@ -415,15 +436,9 @@ class TestToolCache:
         assert not cache_storage(root).clean_all().unwrap()
 
     @pytest.mark.parametrize("level", ["global", "projects", "project"])
-    @pytest.mark.parametrize(
-        ("kind", "expected_error"), [("file", errors.AccessFailed), ("symlink", path_errors.InvalidProjectPath)]
-    )
-    def test_clean_all__unmanaged_cache_layout_is_never_traversed_or_removed(
-        self,
-        tmp_path: Path,
-        level: str,
-        kind: str,
-        expected_error: type[errors.AccessFailed | path_errors.InvalidProjectPath],
+    @pytest.mark.parametrize("kind", ["file", "symlink"])
+    def test_clean_all__skips_files_and_symlinked_directories_even_when_entries_can_be_reused(  # noqa: CCR001
+        self, tmp_path: Path, level: str, kind: str
     ) -> None:
         root = CacheRootPath(tmp_path / "cache")
         outside = tmp_path / "outside"
@@ -440,7 +455,12 @@ class TestToolCache:
 
         with selected_project(project):
             acquired = cache.global_entry() if level == "global" else cache.project_entry()
-            assert isinstance(acquired.unwrap_err()[0], expected_error)
+            if kind == "file":
+                assert isinstance(acquired.unwrap_err()[0], errors.AccessFailed)
+            else:
+                entry = acquired.unwrap()
+                assert entry == root / owned.relative_to(outside)
+                assert (entry / "payload/versions/first").read_bytes() == b"cached first revision"
             assert not cache.clean_project().unwrap()
         assert not cache.clean_global().unwrap()
         assert not cache.clean_all().unwrap()
@@ -592,17 +612,21 @@ class TestToolCache:
         assert problem.path == root
         assert root.read_bytes() == b"unrelated"
 
-    def test_global_lock__rejects_symlink_before_opening_lock_file(self, tmp_path: Path) -> None:
+    def test_global_lock__contends_through_a_symlink_and_reports_the_entry_path(self, tmp_path: Path) -> None:
         root = CacheRootPath(tmp_path / "cache")
         entry = cached_entry(root)
-        target = entry / "payload" / "versions" / "first"
+        target = tmp_path / "external.lock"
         lock_path = entry / "write.lock"
         lock_path.symlink_to(target)
+        cache = cache_storage(root)
 
-        with cache_storage(root).global_lock(name=PathSegment("write"), timeout=0) as acquired:
-            problem = acquired.unwrap_err()[0]
-
-        assert isinstance(problem, path_errors.InvalidProjectPath)
-        assert problem.path == str(lock_path)
+        with held_lock(target), cache.global_lock(name=PathSegment("write"), timeout=0) as blocked:
+            [problem] = blocked.unwrap_err()
+            assert isinstance(problem, lock_errors.Timeout)
+            assert problem.path == lock_path
+        with cache.global_lock(name=PathSegment("write"), timeout=0) as acquired:
+            acquired.unwrap()
         assert lock_path.is_symlink()
-        assert target.read_bytes() == b"cached first revision"
+        assert cache.clean_global().unwrap()
+        assert not entry.exists()
+        assert target.is_file()

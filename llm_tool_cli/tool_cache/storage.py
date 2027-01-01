@@ -12,9 +12,9 @@ import tomli
 import tomli_w
 
 from llm_tool_cli.config.project import project_config
-from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.file_locks import exclusive_lock
-from llm_tool_cli.paths import CacheRootPath, PathSegment, ProjectRootPath, path_hash, resolve_inside_project
+from llm_tool_cli.paths import CacheRootPath, PathSegment, ResolvedProjectPath, path_hash
 from llm_tool_cli.tool_cache import errors
 from llm_tool_cli.tool_cache.entities import CacheMarker
 
@@ -79,12 +79,8 @@ class ToolCache:
         if entry.is_err():
             yield Err(entry.unwrap_err())
             return
-        directory = entry.unwrap()
-        path = resolve_inside_project(directory / f"{name}.lock", ProjectRootPath(directory))
-        if path.is_err():
-            yield Err(path.unwrap_err())
-            return
-        with exclusive_lock(path.unwrap(), timeout=timeout) as acquired:
+        path = ResolvedProjectPath(entry.unwrap() / f"{name}.lock")
+        with exclusive_lock(path, timeout=timeout) as acquired:
             yield acquired
 
     def _marker(self, entry: Path) -> CacheMarker:
@@ -103,11 +99,13 @@ class ToolCache:
                 if not entry.exists():
                     raise
 
-    def _is_owned(self, entry: Path) -> bool:
-        """Require a real directory and a regular ownership marker for this exact location."""
+    def _is_owned(self, entry: Path, *, follow_symlinks: bool) -> bool:
+        """Check the directory and its marker without following links during cleanup."""
         path = entry / "identity.toml"
         try:
-            if not stat.S_ISDIR(entry.lstat().st_mode) or not stat.S_ISREG(path.lstat().st_mode):
+            if not stat.S_ISDIR(entry.stat(follow_symlinks=follow_symlinks).st_mode):
+                return False
+            if not stat.S_ISREG(path.stat(follow_symlinks=follow_symlinks).st_mode):
                 return False
             marker = CacheMarker.model_validate(tomli.loads(path.read_text(encoding="utf-8")))
         except (FileNotFoundError, UnicodeDecodeError, tomli.TOMLDecodeError, pydantic.ValidationError):
@@ -115,13 +113,12 @@ class ToolCache:
             return False
         return marker.llm_tool_cli_cache == entry.relative_to(self.root).as_posix()
 
-    @unwrap_to_error
     def _prepare_entry(self, relative_path: Path) -> Result[Path]:
-        entry = resolve_inside_project(self.root / relative_path, ProjectRootPath(self.root)).unwrap()
+        entry = self.root / relative_path
         try:
             if not entry.exists():
                 self._create_entry(entry)
-            if not self._is_owned(entry):
+            if not self._is_owned(entry, follow_symlinks=True):
                 return Err([errors.AccessFailed(path=entry, reason="Conflicting cache ownership or identity.")])
         except (OSError, UnicodeError) as exc:
             return Err([errors.AccessFailed(path=self.root, reason=str(exc)).with_cause(exc)])
@@ -185,7 +182,7 @@ class ToolCache:
                 return Ok(False)
             if not stat.S_ISDIR(mode):
                 return Err([errors.AccessFailed(path=self.root, reason="Cache root must be a directory.")])
-            entries = [entry for entry in candidates if self._is_owned(entry)]
+            entries = [entry for entry in candidates if self._is_owned(entry, follow_symlinks=False)]
         except OSError as exc:
             return Err([errors.AccessFailed(path=self.root, reason=str(exc)).with_cause(exc)])
 

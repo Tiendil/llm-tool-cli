@@ -7,9 +7,7 @@ from pytest_mock import MockerFixture
 from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.file_locks import errors as lock_errors
 from llm_tool_cli.file_locks.tests.helpers import held_lock
-from llm_tool_cli.paths import ProjectRootPath
-from llm_tool_cli.paths import errors as path_errors
-from llm_tool_cli.paths import path_hash, resolve_project_root
+from llm_tool_cli.paths import ProjectRootPath, path_hash, resolve_project_root
 from llm_tool_cli.tool_state import ToolStateDirectory, errors
 from llm_tool_cli.tool_state.project_locks import project_lock, project_lock_path
 
@@ -87,10 +85,17 @@ class TestProjectLock:
             )
             assert problem.cause == cause
 
-    def test_rejects_symlinks_under_state_root(self, tmp_path: Path, mocker: MockerFixture) -> None:
+    def test_acquires_the_project_lock_through_a_linked_directory(self, tmp_path: Path, mocker: MockerFixture) -> None:
         state = tmp_path / "state"
         mocker.patch.dict("os.environ", {"XDG_STATE_HOME": str(state)})
         (state / "sample").mkdir(parents=True)
         (state / "sample" / "projects").symlink_to(tmp_path, target_is_directory=True)
-        with project_lock(self.name, ProjectRootPath(tmp_path), timeout=0) as result:
-            assert isinstance(result.unwrap_err()[0], path_errors.InvalidProjectPath)
+        root = ProjectRootPath(tmp_path)
+        target = tmp_path / path_hash(root) / "operation.lock"
+
+        with project_lock(self.name, root, timeout=0) as result:
+            result.unwrap()
+            assert target.is_file()
+            with pytest.raises(Timeout), FileLock(target, timeout=0, preserve_lock_file=True):
+                pytest.fail("Other callers must see a busy lock at the target path")
+        assert (state / "sample/projects").is_symlink()

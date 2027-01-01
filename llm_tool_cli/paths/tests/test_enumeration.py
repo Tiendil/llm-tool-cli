@@ -14,24 +14,59 @@ from llm_tool_cli.paths import (
     globs,
     resolve_project_root,
 )
-from llm_tool_cli.paths.enumeration import _walk_files
-from llm_tool_cli.paths.errors import FilesUnreadable, InvalidProjectPath
+from llm_tool_cli.paths.errors import FilesUnreadable
 
 
-class TestWalkFiles:
-    def test_only_regular_files_without_following_links(self, tmp_path: Path) -> None:
-        (tmp_path / "nested").mkdir()
-        (tmp_path / "nested/file").touch()
-        (tmp_path / "cycle").symlink_to(tmp_path)
-        (tmp_path / "link").symlink_to(tmp_path / "nested/file")
-        (tmp_path / "broken").symlink_to(tmp_path / "missing")
+class TestTarget:
+    @pytest.mark.parametrize("target", ["missing", "broken"])
+    @pytest.mark.parametrize("text", ["broken", "broken/*.py", "broken/**/*", "*"])
+    def test_skips_dangling_and_looping_links(self, tmp_path: Path, text: str, target: str) -> None:
+        (tmp_path / "broken").symlink_to(tmp_path / target)
+        pattern = ProjectGlobPattern.parse(text).unwrap()
 
-        assert list(_walk_files(tmp_path)) == [tmp_path / "nested/file"]
-        assert list(_walk_files(tmp_path / "missing")) == []
-        assert list(_walk_files(tmp_path / "nested/file/child")) == []
+        assert enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap() == []
+
+    @pytest.mark.parametrize("text", ["src/*.py", "**/*.py"])
+    def test_inspection_failure_retains_cause(self, tmp_path: Path, mocker: MockerFixture, text: str) -> None:
+        prefix = tmp_path / "src"
+        prefix.mkdir()
+        cause = PermissionError("cannot inspect directory")
+        stat = Path.stat
+
+        def inspect_path(path: Path) -> stat_result:
+            if path == prefix:
+                raise cause
+            return stat(path)
+
+        mocker.patch.object(Path, "stat", autospec=True, side_effect=inspect_path)
+
+        pattern = ProjectGlobPattern.parse(text).unwrap()
+
+        [failure] = enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap_err()
+
+        assert isinstance(failure, FilesUnreadable)
+        assert failure.path == str(tmp_path)
+        assert failure.cause == cause
 
 
 class TestEnumerateProjectFiles:
+    def test_failed_enumeration_does_not_report_partial_cycles(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        cycle = tmp_path / "alias"
+        cycle.symlink_to(tmp_path)
+        cycles: list[ProjectPathId] = []
+        pattern = ProjectGlobPattern.parse("**/*.py").unwrap()
+
+        def entries() -> Iterator[Path]:
+            yield cycle
+            raise PermissionError("cannot finish listing")
+
+        mocker.patch.object(Path, "iterdir", side_effect=entries)
+
+        result = enumerate_project_files(ProjectRootPath(tmp_path), pattern, on_cycle=cycles.append)
+
+        assert result.is_err(FilesUnreadable)
+        assert cycles == []
+
     def test_reuses_resolved_root_and_parsed_pattern_across_scans(self, tmp_path: Path, mocker: MockerFixture) -> None:
         root = resolve_project_root(tmp_path).unwrap()
         pattern = ProjectGlobPattern.parse("src/../{*module}.py").unwrap()
@@ -139,7 +174,9 @@ class TestEnumerateProjectFiles:
 
         assert enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap() == ["@/src/file.py"]
 
-    def test_wildcards_do_not_resolve_literal_symlink_names(self, tmp_path: Path) -> None:
+
+class TestWalkFiles:
+    def test_skips_cycles_named_like_wildcards(self, tmp_path: Path) -> None:
         (tmp_path / "ordinary").touch()
         (tmp_path / "*").symlink_to(tmp_path)
         (tmp_path / "**").symlink_to(tmp_path)
@@ -177,28 +214,41 @@ class TestEnumerateProjectFiles:
 
         assert enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap() == ["@/a1.py", "@/nested/a2.py"]
 
-    @pytest.mark.parametrize("text", ["**/*", "**", "*.py", "*/**/*"])
-    def test_skips_all_discovered_links(self, tmp_path: Path, text: str) -> None:
+    @pytest.mark.parametrize("text", ["**/*", "**", "**/*.py"])
+    def test_preserves_each_alias_and_skips_cycles(self, tmp_path: Path, text: str) -> None:
         project = ProjectRootPath(tmp_path / "project")
         project.mkdir()
         target = tmp_path / "outside"
         target.mkdir()
         (target / "outside.py").touch()
+        (target / "back").symlink_to(project)
         (project / "ordinary.py").touch()
         for name, destination in [
             ("file.py", project / "ordinary.py"),
             ("external.py", target / "outside.py"),
             ("directory", target),
+            ("second", target),
             ("cycle", project),
+            ("loop.py", project / "loop.py"),
             ("broken.py", project / "missing"),
         ]:
             (project / name).symlink_to(destination)
 
         pattern = ProjectGlobPattern.parse(text).unwrap()
-        expected = [] if text == "*/**/*" else ["@/ordinary.py"]
-        assert enumerate_project_files(project, pattern).unwrap() == expected
 
-    def test_skips_symlink_below_a_wildcard_selected_directory(self, tmp_path: Path) -> None:
+        cycles: list[ProjectPathId] = []
+        assert enumerate_project_files(project, pattern, on_cycle=cycles.append).unwrap() == [
+            "@/directory/outside.py",
+            "@/external.py",
+            "@/file.py",
+            "@/ordinary.py",
+            "@/second/outside.py",
+        ]
+        assert sorted(cycles) == ["@/cycle", "@/directory/back", "@/second/back"]
+
+
+class TestGlobFiles:
+    def test_follows_symlink_below_a_wildcard_selected_directory(self, tmp_path: Path) -> None:
         root = ProjectRootPath(tmp_path / "project")
         (root / "nested").mkdir(parents=True)
         (tmp_path / "outside.py").touch()
@@ -206,21 +256,21 @@ class TestEnumerateProjectFiles:
 
         pattern = ProjectGlobPattern.parse("*/link/*.py").unwrap()
 
-        assert enumerate_project_files(root, pattern).unwrap() == []
+        assert enumerate_project_files(root, pattern).unwrap() == ["@/nested/link/outside.py"]
 
-    @pytest.mark.parametrize(
-        ("name", "text"),
-        [("link", "link"), ("link", "link/**/*"), ("link", "@/link/*.py"), ("link[", "link[/*.py")],
-    )
-    def test_rejects_explicit_symlink_prefix(self, tmp_path: Path, name: str, text: str) -> None:
-        link = tmp_path / name
-        link.symlink_to(tmp_path)
+    @pytest.mark.parametrize("text", ["link.py", "*.py", "link[/*.py", "link[/**/*.py", "@/link[/link.py"])
+    def test_follows_file_and_directory_links_with_literal_and_wildcard_patterns(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        root = ProjectRootPath(tmp_path / "project")
+        root.mkdir()
+        (tmp_path / "target").touch()
+        (root / "link.py").symlink_to(tmp_path / "target")
+        (root / "link[").symlink_to(root)
         pattern = ProjectGlobPattern.parse(text).unwrap()
+        expected = "@/link[/link.py" if "link[" in text else "@/link.py"
 
-        [failure] = enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap_err()
-
-        assert isinstance(failure, InvalidProjectPath)
-        assert failure.path == str(link)
+        assert enumerate_project_files(root, pattern).unwrap() == [expected]
 
     def test_ignores_symlinks_removed_by_glob_normalization(self, tmp_path: Path, mocker: MockerFixture) -> None:
         root = ProjectRootPath(tmp_path / "project")
@@ -231,7 +281,7 @@ class TestEnumerateProjectFiles:
         (tmp_path / "outside.py").touch()
         link = root / "link"
         link.symlink_to(outside)
-        inspect = mocker.spy(Path, "lstat")
+        inspect = mocker.spy(Path, "stat")
 
         pattern = ProjectGlobPattern.parse("link/../*.py").unwrap()
 
@@ -274,19 +324,19 @@ class TestEnumerateProjectFiles:
 
         assert enumerate_project_files(resolved, pattern).unwrap() == ["@/file.py"]
 
-    @pytest.mark.parametrize("text", ["alias/*.py", "@/alias/*.py"])
-    def test_root_relative_glob_rejects_a_link_used_to_select_the_root(self, tmp_path: Path, text: str) -> None:
+    @pytest.mark.parametrize("text", ["alias/*.py", "@/*/*.py", "alias/**/*.py", "*/**/*.py"])
+    def test_bounded_prefix_can_revisit_the_root_before_recursion(self, tmp_path: Path, text: str) -> None:
         root = tmp_path / "project"
         root.mkdir()
+        (root / "file.py").touch()
         alias = root / "alias"
         alias.symlink_to(root)
         resolved = resolve_project_root(alias).unwrap()
         pattern = ProjectGlobPattern.parse(text).unwrap()
 
-        [failure] = enumerate_project_files(resolved, pattern).unwrap_err()
-
-        assert isinstance(failure, InvalidProjectPath)
-        assert failure.path == str(alias)
+        cycles: list[ProjectPathId] = []
+        assert enumerate_project_files(resolved, pattern, on_cycle=cycles.append).unwrap() == ["@/alias/file.py"]
+        assert cycles == (["@/alias/alias"] if "**" in text else [])
 
     @pytest.mark.parametrize("text", ["@/", "@/.", "@/a/..", ".", "nested/.."])
     def test_root_directory_pattern_does_not_select_files(self, tmp_path: Path, text: str) -> None:
@@ -297,27 +347,6 @@ class TestEnumerateProjectFiles:
         pattern = ProjectGlobPattern.parse(text).unwrap()
 
         assert enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap() == []
-
-    def test_literal_prefix_inspection_failure_retains_cause(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        prefix = tmp_path / "src"
-        prefix.mkdir()
-        cause = PermissionError("cannot inspect directory")
-        lstat = Path.lstat
-
-        def inspect_path(path: Path) -> stat_result:
-            if path == prefix:
-                raise cause
-            return lstat(path)
-
-        mocker.patch.object(Path, "lstat", autospec=True, side_effect=inspect_path)
-
-        pattern = ProjectGlobPattern.parse("src/*.py").unwrap()
-
-        [failure] = enumerate_project_files(ProjectRootPath(tmp_path), pattern).unwrap_err()
-
-        assert isinstance(failure, FilesUnreadable)
-        assert failure.path == str(tmp_path)
-        assert failure.cause == cause
 
     def test_directory_read_failure_is_not_an_empty_result(self, tmp_path: Path, mocker: MockerFixture) -> None:
         cause = PermissionError("cannot list directory")

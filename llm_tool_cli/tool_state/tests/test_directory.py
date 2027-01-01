@@ -63,11 +63,12 @@ class TestToolStateDirectory:
             assert isinstance(result.unwrap_err()[0], path_errors.InvalidProjectPath)
         assert not list(tmp_path.iterdir())
 
-    def test_resolve__rejects_links_below_root(self, tmp_path: Path) -> None:
+    def test_resolve__preserves_link_names_below_root(self, tmp_path: Path) -> None:
         state = ToolStateDirectory(StateRootPath(tmp_path))
         (tmp_path / "alias").symlink_to(tmp_path, target_is_directory=True)
         result = state.resolve(PathInput(Path("alias/job.lock")))
-        assert isinstance(result.unwrap_err()[0], path_errors.InvalidProjectPath)
+        assert result.unwrap() == tmp_path / "alias/job.lock"
+        assert not (tmp_path / "job.lock").exists()
 
     def test_lock__creates_parents_retains_file_and_releases_on_exception(self, tmp_path: Path) -> None:
         state = ToolStateDirectory(StateRootPath(tmp_path / "state"))

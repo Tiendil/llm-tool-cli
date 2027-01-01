@@ -1,4 +1,6 @@
+import errno
 import importlib.resources
+import stat
 from pathlib import Path
 
 import pydantic
@@ -6,25 +8,52 @@ import tomli
 
 from llm_tool_cli.config import errors, fields
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
-from llm_tool_cli.paths import PathInput, ProjectConfigPath, ProjectRootPath, resolve_inside_project
+from llm_tool_cli.paths import (
+    PathInput,
+    ProjectConfigPath,
+    ProjectRootPath,
+    resolve_inside_project,
+    resolve_project_root,
+)
+
+
+def _config_root(
+    directory: Path, diagnostic: type[errors.DiscoveryFailed | errors.PathResolutionFailed], path: Path
+) -> Result[ProjectRootPath]:
+    """Report a root resolution failure against the configuration input that selected it."""
+    root = resolve_project_root(directory)
+    if root.is_err():
+        (failure,) = root.unwrap_err()
+        cause = failure.cause
+        assert cause is not None
+        return Err([diagnostic(path=path, reason=str(cause)).with_cause(cause)])
+    return root
+
+
+def _is_config_file(path: Path) -> bool:
+    """Keep inspection errors visible so discovery cannot silently select a parent project."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return False
+        raise
 
 
 @unwrap_to_error
 def find_config(filename: str, start_dir: Path) -> Result[ProjectConfigPath | None]:
     """Find the nearest file from the resolved start directory through its root.
 
-    Matching directories are skipped. No match returns ``Ok(None)``; filesystem
-    failures reported by pathlib return ``Err([DiscoveryFailed(...)])``.
-    Shared path validation rejects matching symlinks, including broken links,
-    before checking file existence. No matching file is read.
+    Follow file links and keep their local names. Skip directories and broken
+    links. No match returns ``Ok(None)``. No matching file is read.
     """
     candidate = start_dir
     try:
-        current = start_dir.resolve()
+        current = _config_root(start_dir, errors.DiscoveryFailed, start_dir).unwrap()
         for directory in (current, *current.parents):
             candidate = directory / filename
-            resolve_inside_project(candidate, ProjectRootPath(directory)).unwrap()
-            if candidate.is_file():
+            candidate = resolve_inside_project(candidate, ProjectRootPath(directory)).unwrap()
+            if _is_config_file(candidate):
                 return Ok(ProjectConfigPath(candidate))
     except (OSError, RuntimeError) as exc:
         return Err([errors.DiscoveryFailed(path=candidate, reason=str(exc)).with_cause(exc)])
@@ -35,17 +64,14 @@ def find_config(filename: str, start_dir: Path) -> Result[ProjectConfigPath | No
 def resolve_config_path(path: Path, cwd: Path) -> Result[ProjectConfigPath]:
     """Expand an explicit path's home marker, then resolve it against cwd.
 
-    Resolve the containing directory as the project root, then apply shared
-    containment and symlink validation to the file. Neither needs to exist.
-    Do not search for a config or interpret application path syntax. Home
-    expansion and directory resolution failures return ``PathResolutionFailed``;
-    shared path diagnostics propagate unchanged.
+    Resolve the containing directory as the project root and preserve the
+    file name even when it is a link. Neither needs to exist.
     """
     candidate = path
     try:
         expanded = path.expanduser()
         candidate = expanded if expanded.is_absolute() else cwd / expanded
-        root = ProjectRootPath(candidate.parent.resolve())
+        root = _config_root(candidate.parent, errors.PathResolutionFailed, candidate).unwrap()
         return Ok(ProjectConfigPath(resolve_inside_project(root / candidate.name, root).unwrap()))
     except (OSError, RuntimeError) as exc:
         return Err([errors.PathResolutionFailed(path=candidate, reason=str(exc)).with_cause(exc)])

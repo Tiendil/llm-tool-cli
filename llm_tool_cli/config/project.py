@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import pydantic
 
 from llm_tool_cli.config import errors
-from llm_tool_cli.config.files import initialize_config, load_config, locate_config
+from llm_tool_cli.config.files import _is_config_file, initialize_config, load_config, locate_config
 from llm_tool_cli.core import settings
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import BaseEntity
@@ -43,7 +43,7 @@ def project_context(*, cwd: PathInput, path: ProjectConfigPath | None = None) ->
     # Upward discovery already checked the file. Explicit paths are only resolved.
     if path is not None:
         try:
-            is_file = config_path.is_file()
+            is_file = _is_config_file(config_path)
         except OSError as exc:
             yield Err([errors.DiscoveryFailed(path=config_path, reason=str(exc)).with_cause(exc)])
             return

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -101,12 +102,14 @@ class TestProjectContext:
             assert problem.path == tmp_path
             assert not project_config.is_set()
 
-    @pytest.mark.parametrize("directory", [False, True])
-    def test_explicit_non_file_does_not_fall_back(self, tmp_path: Path, directory: bool) -> None:
+    @pytest.mark.parametrize("kind", ["missing", "directory", "dangling"])
+    def test_explicit_non_file_does_not_fall_back(self, tmp_path: Path, kind: str) -> None:
         (tmp_path / "tool.toml").touch()
         path = ProjectConfigPath(Path("custom.toml"))
-        if directory:
+        if kind == "directory":
             (tmp_path / path).mkdir()
+        elif kind == "dangling":
+            (tmp_path / path).symlink_to(tmp_path / "missing")
 
         with project_context(cwd=PathInput(tmp_path), path=path) as result:
             problem = result.unwrap_err()[0]
@@ -133,34 +136,52 @@ class TestProjectContext:
             assert result.unwrap_err() == failures
             assert not project_config.is_set()
 
-    def test_explicit_file_inspection_failure_preserves_cause(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        path = ProjectConfigPath(tmp_path / "custom.toml")
-        path.touch()
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_link_inspection_failure_preserves_cause_without_falling_back(
+        self, tmp_path: Path, mocker: MockerFixture, explicit: bool
+    ) -> None:
+        project = tmp_path / "project"
+        project.mkdir()
+        (tmp_path / "tool.toml").touch()
+        target = tmp_path / "target.toml"
+        target.touch()
+        link = ProjectConfigPath(project / ("custom.toml" if explicit else "tool.toml"))
+        link.symlink_to(target)
         cause = PermissionError("inspection denied")
-        mocker.patch.object(Path, "is_file", side_effect=cause)
+        original_stat = Path.stat
 
-        with project_context(cwd=PathInput(tmp_path), path=path) as result:
+        def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            if path == link and follow_symlinks:
+                raise cause
+            return original_stat(path, follow_symlinks=follow_symlinks)
+
+        mocker.patch.object(Path, "stat", autospec=True, side_effect=stat)
+
+        with project_context(cwd=PathInput(project), path=link if explicit else None) as result:
             problem = result.unwrap_err()[0]
             assert isinstance(problem, errors.DiscoveryFailed)
-            assert problem.path == path
+            assert problem.path == link
             assert problem.cause == cause
+            assert problem.reason == str(cause)
             assert not project_config.is_set()
 
     @pytest.mark.parametrize("explicit", [False, True])
-    def test_rejects_configuration_symlinks_without_replacing_the_previous_project(
-        self, tmp_path: Path, explicit: bool
-    ) -> None:
+    def test_loads_linked_config_with_the_link_parent_as_project_root(self, tmp_path: Path, explicit: bool) -> None:
         target = tmp_path / "other.toml"
-        target.touch()
-        link = tmp_path / "tool.toml"
+        target.write_text("count = 7", encoding="utf-8")
+        project = tmp_path / "project"
+        project.mkdir()
+        link = project / "tool.toml"
         link.symlink_to(target)
         path = ProjectConfigPath(link) if explicit else None
         previous = ProjectConfig(config_path=ProjectConfigPath(target))
 
         with project_config.scope(previous):
-            with project_context(cwd=PathInput(tmp_path), path=path) as result:
-                assert result.unwrap_err() == [InvalidProjectPath(path=str(link))]
-                assert project_config.get() == previous
+            with project_context(cwd=PathInput(project), path=path) as result:
+                result.unwrap()
+                assert project_config.get().config_path == link
+                assert project_config.get().project_dir == project
+                assert load_project_config(ApplicationConfig).unwrap().count == 7
             assert project_config.get() == previous
 
     @pytest.mark.parametrize("failure", [RuntimeError("body failed"), UnwrapError(error=[])])

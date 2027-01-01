@@ -25,7 +25,6 @@ class _GlobToken(NamedTuple):
 
 class _GlobPart(NamedTuple):
     tokens: tuple[_GlobToken, ...]
-    literal: bool
 
     @property
     def recursive(self) -> bool:
@@ -143,14 +142,12 @@ def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ..
     """Parse wildcard tokens without consulting the filesystem."""
     parts: list[_GlobPart] = []
     tokens: list[_GlobToken] = []
-    literal = True
     index = 0
     while index < len(pattern):
         character = pattern[index]
         if character == "/":
-            parts.append(_GlobPart(tuple(tokens), literal))
+            parts.append(_GlobPart(tuple(tokens)))
             tokens = []
-            literal = True
             index += 1
             continue
 
@@ -166,7 +163,6 @@ def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ..
                 # ranges) to fnmatch, removing its whole-string wrapper.
                 translated = fnmatch.translate(pattern[index : end + 1])
                 tokens.append(_GlobToken("(?!/)" + translated[4:-3]))
-                literal = False
                 index = end + 1
                 continue
 
@@ -181,23 +177,20 @@ def _parse_parts(pattern: str, *, input_text: str) -> Result[tuple[_GlobPart, ..
                 return Err([InvalidGlobPattern(pattern=input_text, reason=f"invalid capture name `{name}`")])
             expression = _RECURSIVE_WILDCARD if wildcard == "**" else "[^/]*"
             tokens.append(_GlobToken(expression, name))
-            literal = False
             index = end + 1
             continue
 
         if pattern[index : index + 2] == "**":
             tokens.append(_GlobToken(_RECURSIVE_WILDCARD))
-            literal = False
             index += 2
             continue
 
         expression = "[^/]*" if character == "*" else "[^/]" if character == "?" else re.escape(character)
         tokens.append(_GlobToken(expression))
-        literal = literal and character not in "*?"
         index += 1
 
     if pattern:
-        parts.append(_GlobPart(tuple(tokens), literal))
+        parts.append(_GlobPart(tuple(tokens)))
     return Ok(tuple(parts))
 
 

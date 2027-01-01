@@ -161,7 +161,7 @@ Public path interfaces MUST distinguish the following through semantic types:
 - canonical identifiers.
 - standalone path segments.
 - resolved roots.
-- contained paths.
+- paths checked for [containment](../behavior/paths.md#filesystem-containment).
 - configuration paths.
 - relative project paths.
 - glob patterns.

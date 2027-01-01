@@ -11,9 +11,14 @@
 - In `journal.cmd`, replace `{field}` with `$field`, for example `$message`. Braces are now literal.
   Each argument starting with `$` must name an existing field. A null value produces an empty argument.
 - Pass journal data as arguments. Journal commands now receive an empty input stream.
+- Resolve the project root once with `resolve_project_root()`. Build absolute project paths and `cwd` from that root.
 
 ### Changes
 
 - Each project and the global cache now have independent named locks. Access and cleanup no longer lock the cache.
 - `Identifier` subclasses can require a prefix, such as `$` for `VariableName`.
 - `llm_tool_cli.subprocesses` validates arguments, substitutes variables and runs commands with optional timeouts.
+- Globs follow symlinks even outside the project, return each matching path and skip cycles.
+- If the configuration file is a symlink, the link's directory is the project root.
+- Cache, state and lock paths support symlinks.
+- Cache cleanup skips entries with a symlinked directory or ownership marker. It deletes links in cached data without following them.

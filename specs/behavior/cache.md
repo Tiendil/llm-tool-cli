@@ -27,9 +27,10 @@ Each project operation MUST use the [active project](./config.md#project-scopes)
 Opening an entry MUST NOT lock it or create other entries.
 Concurrent calls that create the same entry MUST return the same verified directory on success.
 Reopening an entry MUST preserve its contents.
+Opening an entry MUST follow symlinks to its directory or marker and return the entry path under the cache root.
 
 The library MUST verify the `identity.toml` ownership marker against the entry's path relative to the cache root before reuse, replacement or deletion.
-A directory name alone or a marker from another location MUST NOT establish ownership.
+A directory name alone or a marker naming another entry MUST NOT establish ownership.
 Opening a conflicting entry MUST fail without changing unrelated data.
 Callers MUST preserve the marker and lock files.
 
@@ -40,7 +41,8 @@ Callers MUST check the data before using it.
 ## Named locks
 
 Each cache entry MUST support exclusive named locks.
-Locks in different entries or with different names MUST be independent.
+Different files MUST have independent locks.
+A symlink and its target MUST share the same lock.
 Lock names MUST be [single path segments](./paths.md#standalone-segments).
 The library MUST create or verify the entry before opening the lock file.
 The file `<name>.lock` MUST stay [inside the entry](./paths.md#filesystem-containment).
@@ -60,10 +62,12 @@ A lock file alone MUST NOT block acquisition.
 Cleanup MUST operate locally without network access or application-specific payload processing.
 Callers MUST be able to clean the active project's entry, the global entry or all entries, including those for deleted projects.
 Global and full cleanup MUST work without an active project.
-Cleanup MUST remove all verified entries in scope, including their lock files.
+Cleanup MUST skip `projects/` if it is a symlink.
+It MUST skip entries whose directory or `identity.toml` is a symlink.
+It MUST remove all other verified entries in scope, including their lock files.
 It MUST preserve the cache root and all other data.
 It MUST NOT require loading configuration or inspecting entries outside that scope.
-Cleanup MUST NOT follow symlinks within cached data to delete their targets.
+When removing an entry, cleanup MUST delete symlinks without following them.
 
 Cleanup MUST NOT acquire or wait for locks.
 Callers MUST wait until the selected entries are idle.
