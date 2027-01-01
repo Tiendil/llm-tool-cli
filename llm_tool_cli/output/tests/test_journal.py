@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pydantic
 import pytest
 from pytest_mock import MockerFixture
 
+from llm_tool_cli.core.entities import ExitCode
 from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.output.errors import JournalCommandConfigInvalid, JournalCommandFailed
 from llm_tool_cli.output.journal import CommandJournalProcessor, JournalConfig, NoopJournalProcessor
@@ -32,11 +34,11 @@ class TestCommandJournalProcessor:
                 "-c",
                 "import json, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]))",
                 str(target),
+                "$message",
+                "$timestamp",
+                "$actor_id",
+                "literal:$message",
                 "{message}",
-                "{timestamp}",
-                "{actor_id}",
-                "literal:{message}",
-                "{message",
             ]
         )
         processor.process(cell.to_journal_record()).unwrap()
@@ -44,8 +46,8 @@ class TestCommandJournalProcessor:
             "  first\nsecond\rthird  ",
             timestamp.isoformat(),
             "",
-            "literal:{message}",
-            "{message",
+            "literal:$message",
+            "{message}",
         ]
 
     def test_process__supports_error_cell_fields(self, tmp_path: Path) -> None:
@@ -56,7 +58,7 @@ class TestCommandJournalProcessor:
                 "-c",
                 "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])",
                 str(target),
-                "{code}",
+                "$code",
             ]
         )
         processor.process(
@@ -64,34 +66,108 @@ class TestCommandJournalProcessor:
         ).unwrap()
         assert target.read_text() == "failed"
 
-    def test_process__empty_command_does_not_execute(self, mocker: MockerFixture) -> None:
-        run = mocker.patch("llm_tool_cli.output.journal.subprocess.run")
-        failures = CommandJournalProcessor([]).process(JournalRecord(message="test")).unwrap_err()
-        assert isinstance(failures[0], JournalCommandConfigInvalid)
+    @pytest.mark.parametrize(
+        ("command", "argument"),
+        [
+            ([], ""),
+            ([""], ""),
+            (["$actor_id"], "$actor_id"),
+            (["bad\x00path"], "bad\x00path"),
+            (["tool", "bad\x00argument"], "bad\x00argument"),
+            (["tool", "$"], "$"),
+            (["tool", "$invalid"], "$invalid"),
+        ],
+    )
+    def test_process__rejects_invalid_commands_without_executing_them(
+        self, mocker: MockerFixture, command: list[str], argument: str
+    ) -> None:
+        run = mocker.patch("llm_tool_cli.output.journal.run_command")
+        record = JournalRecord(message="test", attributes={"invalid": "bad\x00value"})
+
+        (error,) = CommandJournalProcessor(command).process(record).unwrap_err()
+
+        assert isinstance(error, JournalCommandConfigInvalid)
+        assert error.argument == argument
+        assert error.details
         run.assert_not_called()
 
-    def test_process__missing_executable_is_expected_error(self, tmp_path: Path) -> None:
+    def test_process__disconnects_stdin_without_consuming_the_callers_input(self, tmp_path: Path) -> None:
+        script = "import os\nraise SystemExit(0 if os.path.samefile(0, os.devnull) else 1)"
+        processor = CommandJournalProcessor([sys.executable, "-c", script])
+        source = tmp_path / "input"
+        source.write_bytes(b"caller input")
+
+        with os.fdopen(os.dup(0), "rb") as saved, source.open("rb") as stream:
+            os.dup2(stream.fileno(), 0)
+            try:
+                processor.process(JournalRecord(message="test")).unwrap()
+            finally:
+                os.dup2(saved.fileno(), 0)
+            assert stream.read() == b"caller input"
+
+    def test_process__discards_binary_output_on_success(self, capfdbinary: pytest.CaptureFixture[bytes]) -> None:
+        script = r"import sys; sys.stdout.buffer.write(b'\xff'); sys.stderr.buffer.write(b'\xfe')"
+        processor = CommandJournalProcessor([sys.executable, "-c", script])
+
+        processor.process(JournalRecord(message="test")).unwrap()
+
+        assert capfdbinary.readouterr() == (b"", b"")
+
+    def test_process__reports_start_failure_with_cause(self, tmp_path: Path) -> None:
         command = [str(tmp_path / "missing")]
         error = CommandJournalProcessor(command).process(JournalRecord(message="test")).unwrap_err()[0]
         assert isinstance(error, JournalCommandFailed)
+        assert error.cli_exit_code == ExitCode.environment_error
         assert error.command == command
         assert error.returncode is None
+        assert isinstance(error.cause, FileNotFoundError)
+        assert error.details == str(error.cause)
 
-    @pytest.mark.parametrize("stderr", ["", "  explanation  "])
-    def test_process__nonzero_exit_preserves_context(self, stderr: str) -> None:
+    def test_process__reports_communication_failure_with_cause(self, mocker: MockerFixture) -> None:
+        cause = OSError("pipe read failed")
+        mocker.patch("llm_tool_cli.output.journal.run_command", side_effect=cause)
+        processor = CommandJournalProcessor(["tool", "$message"])
+
+        (error,) = processor.process(JournalRecord(message="test")).unwrap_err()
+
+        assert isinstance(error, JournalCommandFailed)
+        assert error.command == ["tool", "test"]
+        assert error.returncode is None
+        assert error.cause == cause
+        assert error.details == str(cause)
+
+    def test_process__replaces_invalid_utf8_in_failure_details(self) -> None:
+        script = r"import sys; sys.stdout.buffer.write(b'\xff'); sys.stderr.buffer.write(b' bad \xfe '); sys.exit(7)"
+        command = [sys.executable, "-c", script]
+
+        (error,) = CommandJournalProcessor(command).process(JournalRecord(message="test")).unwrap_err()
+
+        assert isinstance(error, JournalCommandFailed)
+        assert error.returncode == 7
+        assert error.details == "exit code 7; stderr: bad \ufffd"
+
+    @pytest.mark.parametrize(
+        ("stderr", "details"),
+        [
+            ("", "exit code 7"),
+            ("  explanation  ", "exit code 7; stderr: explanation"),
+            ("first\r\nsecond\rthird\n", "exit code 7; stderr: first\nsecond\nthird"),
+        ],
+    )
+    def test_process__nonzero_exit_preserves_context(self, stderr: str, details: str) -> None:
         command = [sys.executable, "-c", "import sys; sys.stderr.write(sys.argv[1]); sys.exit(7)", stderr]
         error = CommandJournalProcessor(command).process(JournalRecord(message="test")).unwrap_err()[0]
         assert isinstance(error, JournalCommandFailed)
         assert error.returncode == 7
         assert error.command == command
-        assert error.details == ("exit code 7; stderr: explanation" if stderr else "exit code 7")
+        assert error.details == details
 
     @pytest.mark.parametrize(
         "attributes, expected",
         [
-            ({}, ""),
             ({"task_id": None}, ""),
             ({"task_id": "T-1"}, "T-1"),
+            ({"task_id": "$message"}, "$message"),
             ({"task_id": 0}, "0"),
             ({"task_id": False}, "False"),
         ],
@@ -106,7 +182,7 @@ class TestCommandJournalProcessor:
                 "-c",
                 "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])",
                 str(target),
-                "{task_id}",
+                "$task_id",
             ]
         )
         processor.process(JournalRecord(message="event", attributes=attributes)).unwrap()
@@ -114,10 +190,25 @@ class TestCommandJournalProcessor:
 
 
 class TestJournalConfig:
-    @pytest.mark.parametrize("command", [[], ["tool", 1]])
+    @pytest.mark.parametrize(
+        "command",
+        [[], [""], ["tool", 1], ["tool", "bad\x00value"], ["tool", "$"], ["tool", "${name}"], ["$bad name"]],
+    )
     def test_validation__rejects_invalid_command(self, command: list[object]) -> None:
         with pytest.raises(pydantic.ValidationError):
             JournalConfig.model_validate({"cmd": command})
+
+    def test_processor__rejects_missing_record_fields_before_execution(self, mocker: MockerFixture) -> None:
+        config = JournalConfig.model_validate({"cmd": ["tool", "$task_id"]})
+        run = mocker.patch("llm_tool_cli.output.journal.run_command")
+
+        (error,) = config.processor().process(JournalRecord(message="event")).unwrap_err()
+
+        assert isinstance(error, JournalCommandConfigInvalid)
+        assert error.cli_exit_code == ExitCode.configuration_error
+        assert error.argument == "$task_id"
+        assert "task_id" in error.details
+        run.assert_not_called()
 
     def test_processor__defaults_to_noop(self) -> None:
         assert JournalConfig().processor().process(JournalRecord(message="event")).is_ok()
@@ -125,20 +216,19 @@ class TestJournalConfig:
     def test_processor__uses_record_fields_without_declarations(self, tmp_path: Path) -> None:
         target = tmp_path / "arguments.json"
         config = JournalConfig(
-            cmd=[
+            cmd=(
                 sys.executable,
                 "-c",
                 "import json, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]))",
                 str(target),
-                "{missing}",
-                "{message}",
-                "{custom_field}",
-                "{attributes}",
-                " {message} ",
+                "$message",
+                "$custom_field",
+                "$actor_id",
+                " $message ",
                 " after ",
-            ]
+            )
         )
         record = JournalRecord(message="event", attributes={"custom_field": " value "})
         config.processor().process(record).unwrap()
 
-        assert json.loads(target.read_text()) == ["", "event", " value ", "", " {message} ", " after "]
+        assert json.loads(target.read_text()) == ["event", " value ", "", " $message ", " after "]

@@ -194,6 +194,15 @@ Operations MUST distinguish fallible resolution/validation from direct operation
 
 Failures MUST preserve relevant input, reason, and private causes.
 
+### Subprocesses
+
+`subprocesses` MUST own command validation, substitution, execution, byte streams and timeouts.
+`CommandArguments` MUST require a nonempty executable followed by optional arguments, all strings without NUL.
+`CommandTemplate` MUST also validate arguments starting with `$` as whole `$name` references.
+`resolve_arguments()` MUST substitute each reference once from the supplied mapping or report the first invalid argument by index.
+`run_command()` MUST pass arguments literally.
+Callers MUST choose whether to substitute variables and MUST interpret the exit status.
+
 ### Process coordination
 
 `file_locks` MUST own reusable exclusive process-lock scopes and acquisition diagnostics.
@@ -317,6 +326,7 @@ Re-exports SHOULD improve the supported interface while keeping ownership clear.
 Cross-module production imports MUST use declared boundaries; same-owner submodules MAY import directly.
 Production MUST NOT import tests, helpers, or development scripts.
 Configured boundaries MUST reflect actual ownership/direction and MUST be updated when new modules change them.
+`subprocesses` MAY depend only on `core`.
 `file_locks` MAY depend on `core` and `paths`; `tool_state` MAY also depend on `file_locks`.
 `runtime` MAY depend on `core`, `protocol` and `tool_cache`.
 `tool_cache` MAY depend on:
@@ -358,7 +368,7 @@ Every cell MUST use that stream, defaulting to current stdout at delivery; submi
 Delivery MUST read active runtime protocol without storing a copy.
 Batch rendering MUST follow `specs/behavior/protocol.md`.
 Text preparation MUST be independently overridable without replacing stream selection, writing, or flushing.
-Output MAY depend on `core`, `runtime` and `protocol`.
+Output MAY depend on `core`, `runtime`, `protocol` and `subprocesses`.
 Those modules MUST NOT depend on output.
 
 Journal records MUST contain:
@@ -375,11 +385,10 @@ Uniform projection MUST NOT supply fallback conversion.
 Cells prohibiting journaling, including generic content cells, MUST express that prohibition in their type and reject enabled construction.
 
 Journal processors MUST consume records and return shared results independently of logic-cell projections.
-Shared implementations MUST support no-op delivery and direct subprocess execution.
-Reusable journal configuration MUST accept an optional nonempty string-argument list and construct the corresponding processor.
+Journal configuration MUST accept an optional `CommandTemplate` and create the corresponding processor.
+The command processor MUST use `subprocesses` to substitute values from the record dictionary and run the command.
 Emitters MUST accept a processor, default to no-op, and privately remember failed processing.
 Failure MUST bypass subsequent conversion/processing without altering console routing, including after flush/discard; CLI MUST NOT infer state from error classes.
-Command substitution MUST use whole arguments and the record dictionary, without a field registry.
 `output.errors` MUST own command configuration/execution failures.
 
 Logic cells MUST carry independently overridable journal/warning flags, defaulting false and excluded from serialization.

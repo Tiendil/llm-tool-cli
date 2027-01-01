@@ -20,6 +20,7 @@ At its current stage, this is a personal project of [Tiendil](https://tiendil.or
 - **Unified output** — Present application results to people, LLM agents, and automation through a shared output model.
 - **Configuration management** — Reuse project configuration handling while keeping application settings under your control.
 - **Project filesystem operations** — Use a common interpretation of project paths and file selection.
+- **External commands** — Run programs without a shell, capture output and set timeouts.
 - **Journaling and diagnostics** — Report progress and problems through a common output system.
 - **Scoped application resources** — Make resources available throughout the parts of an invocation that need them.
 - **Tool storage and coordination** — Reuse disposable caches, persistent per-user state directories, and exclusive process locks across projects.
@@ -134,6 +135,10 @@ To customize a [configuration diagnostic](specs/behavior/config.md#configuration
 
 Combine application-specific settings with independently reusable fields and configuration blocks.
 
+- **[Variable references](llm_tool_cli/core/entities.py)** — `VariableName("$task_id").name` returns `"task_id"`.
+  After `$`, start with an ASCII letter or underscore. Later characters may also be digits.
+- **[Commands](llm_tool_cli/subprocesses/arguments.py)** — Use `CommandArguments` for literal commands or `CommandTemplate` for commands with `$name` references.
+  Put the executable first.
 - **Session directory — `SessionDir`.** Validates a project-relative path, rejecting absolute paths and parent-directory references.
   The tool owns its default location and session storage.
 - **Journal configuration — `JournalConfig`.** Configures an optional command for forwarding journal records externally.
@@ -261,9 +266,21 @@ Use these extension points to adapt the library to your tool:
 - **Application-owned configuration** — Supply your own schema and defaults to load the active project's configuration.
   See the [configuration contract](specs/behavior/config.md).
 - **Scoped resources** — Add bindings for application-owned resources using the [scoping mechanism](#scoped-resources).
-- **Journal delivery** — Use `output.get().journal("Starting work").unwrap()` to report explicit progress.
-  A journal-cell factory can add application context, and a journal processor can deliver records externally; the default processor performs no external delivery.
-  [Donna](https://github.com/Tiendil/donna) supplies a factory that adds workflow execution context to journal cells.
+- **Journal delivery** — Report progress with `output.get().journal("Starting work").unwrap()`.
+  [Donna](https://github.com/Tiendil/donna) uses a custom journal factory to add workflow details.
+  If `log-event` is on `PATH`, set `journal.cmd = ["log-event", "$message"]` in TOML to forward each message.
+  Inside `command_context`, bind the emitter after loading the [configuration](#reusable-configuration-elements).
+
+  ```python
+  from llm_tool_cli.output import StreamOutputEmitter, output
+
+  emitter = StreamOutputEmitter(journal_processor=config.journal.processor())
+  context.with_resource(output.scope(emitter))
+  ```
+
+- **[External commands](llm_tool_cli/subprocesses/runner.py)** — `llm_tool_cli.subprocesses.run_command()` passes arguments literally.
+  To substitute variables first, use `resolve_arguments(["echo", "$name"], {"name": "Ada Lovelace"}).unwrap()`.
+  Nonzero exits return `Ok` with the exit code and output. Startup failures and timeouts return `Err`.
 - **[Disposable cache](specs/behavior/cache.md)** — Your tool chooses what to cache per project or globally and checks the data before reuse.
   Keep the cache separate from project files and persistent state. Use `--cache-dir` to override its location.
   `clean` removes only entries the tool owns. Wait until the selected entries are idle.

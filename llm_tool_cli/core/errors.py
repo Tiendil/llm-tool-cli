@@ -115,14 +115,25 @@ class InvalidIdentifierFormat(EnvironmentError):
     """An input does not match the requested identifier type."""
 
     code: str = "invalid_identifier_format"
-    message: str = "Invalid {error.id_type} {error.value!r}."
+    message: str = "Invalid {error.id_type} {error.value!r}{error.missing_prefix}."
     ways_to_fix: list[str] = [
-        "Start with an ASCII letter or underscore. "
+        "Start with {error.prefix_hint}an ASCII letter or underscore. "
         "After that, use only ASCII letters, digits or characters from `_{error.extra_chars}`."
     ]
     id_type: str
     value: str
+    prefix: str = pydantic.Field(default="", exclude_if=lambda prefix: not prefix)
     extra_chars: str
+
+    @property
+    def missing_prefix(self) -> str:
+        if self.value.startswith(self.prefix):
+            return ""
+        return f" (missing prefix {self.prefix!r})"
+
+    @property
+    def prefix_hint(self) -> str:
+        return f"`{self.prefix}` followed by " if self.prefix else ""
 
 
 class FieldValidationError(ValueError):

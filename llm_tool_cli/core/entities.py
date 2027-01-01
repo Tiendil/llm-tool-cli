@@ -71,21 +71,28 @@ class ToolName(Slug):
 class Identifier(str):
     """A case-sensitive name starting with an ASCII letter or underscore.
 
-    Subsequent characters may also be ASCII digits. Declare `extra_chars = ".-"`
-    in the subclass body to permit literal dots and hyphens after the first
-    character. The rules are compiled when the class is defined.
+    Subsequent characters may also be ASCII digits. Declare the rules in the
+    subclass body, where they are compiled. Set `extra_chars = ".-"` to allow
+    dots and hyphens after the first character.
+    Set `prefix = "$"` to require a literal dollar sign before the name.
+    The string retains the prefix and `.name` returns the name alone.
 
     Construction raises ValueError for invalid text. Use is_valid() for a
     boolean check or parse() for a Result with an InvalidIdentifierFormat error.
     """
 
     __slots__ = ()
+    prefix: ClassVar[str] = ""
     extra_chars: ClassVar[str] = ""
     _pattern: ClassVar[re.Pattern[str] | None] = None
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        cls._pattern = re.compile(rf"[A-Za-z_][A-Za-z0-9_{re.escape(cls.extra_chars)}]*") if cls.extra_chars else None
+        cls._pattern = (
+            re.compile(rf"{re.escape(cls.prefix)}[A-Za-z_][A-Za-z0-9_{re.escape(cls.extra_chars)}]*")
+            if cls.prefix or cls.extra_chars
+            else None
+        )
 
     def __new__(cls, value: str) -> Self:
         # A subclass may allow characters that this type rejects.
@@ -98,10 +105,16 @@ class Identifier(str):
                 InvalidIdentifierFormat(
                     id_type=cls.__name__,
                     value=value if isinstance(value, str) else repr(value),
+                    prefix=cls.prefix,
                     extra_chars=cls.extra_chars,
                 )
             )
         return super().__new__(cls, str.__str__(value))
+
+    @property
+    def name(self) -> str:
+        """Return the validated name without the declared prefix."""
+        return self.removeprefix(self.prefix)
 
     @classmethod
     def is_valid(cls, value: object) -> bool:
@@ -131,6 +144,13 @@ class Identifier(str):
             json_schema_input_schema=core_schema.str_schema(),
             serialization=core_schema.to_string_ser_schema(),
         )
+
+
+class VariableName(Identifier):
+    """A dollar-prefixed variable such as `$task_id`. Its `.name` is `task_id`."""
+
+    __slots__ = ()
+    prefix = "$"
 
 
 class CheckedId(str):
