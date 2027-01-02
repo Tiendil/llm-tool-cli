@@ -14,10 +14,16 @@ from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.file_locks.errors import Timeout
-from llm_tool_cli.file_locks.tests.helpers import held_lock
 from llm_tool_cli.paths import RelativeProjectPath
 from llm_tool_cli.runtime import runtime_config
 from llm_tool_cli.sqlite.errors import DatabaseError, InternalError
+from llm_tool_cli.sqlite.tests.helpers import (
+    committed_database,
+    database_path,
+    get_database,
+    held_writer_lock,
+    try_writer_lock,
+)
 from llm_tool_cli.tool_cache import errors as cache_errors
 
 __all__ = ["project_settings", "runtime_settings"]
@@ -52,10 +58,16 @@ class TestScope:
     def test_defers_setup_reuses_the_connection_and_closes_it(self, writing: bool) -> None:
         cache = runtime_config.get().cache
         with sqlite.scope(migrations, writing=writing):
+            path = database_path()
             assert not cache.root.exists()
             db = sqlite.read(Ok).unwrap()
-            assert sqlite.read(Ok).unwrap() == db
-            assert (cache.project_entry().unwrap() / "db.sqlite3").is_file()
+            assert get_database() == db
+            assert path == cache.project_entry().unwrap() / "db.sqlite3"
+            assert path.is_file()
+            if writing:
+                assert try_writer_lock(cache).is_err(Timeout)
+            else:
+                assert try_writer_lock(cache).is_ok()
             assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
             assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
 
@@ -343,19 +355,18 @@ class TestOpenDatabase:
 
     @pytest.mark.parametrize("existing", [False, True])
     def test_reader_must_lock_before_creating_or_migrating(self, existing: bool) -> None:
-        root = runtime_config.get().cache.project_entry().unwrap()
-        path = root / "db.sqlite3"
+        path = database_path()
         if existing:
             with sqlite.scope(Migrations("empty"), writing=True):
                 sqlite.read(Ok).unwrap()
 
-        with held_lock(root / "write.lock"), sqlite.scope(migrations, writing=False):
+        with held_writer_lock(runtime_config.get().cache) as lock_path, sqlite.scope(migrations, writing=False):
             (error,) = sqlite.read(ids).unwrap_err()
             assert isinstance(error, Timeout)
-            assert error.path == root / "write.lock"
+            assert error.path == lock_path == path.parent / "write.lock"
             assert error.timeout == 0
         if existing:
-            with closing(sqlite3.connect(path)) as connection:
+            with committed_database() as connection:
                 assert connection.execute("SELECT name FROM sqlite_master WHERE name='items'").fetchall() == []
         else:
             assert not path.exists()
@@ -398,7 +409,7 @@ class TestWriter:
 
 class TestConnection:
     def test_commits_successful_migrations_and_keeps_failed_step_pending(self) -> None:
-        path = runtime_config.get().cache.project_entry().unwrap() / "db.sqlite3"
+        path = database_path()
         steps = Migrations("test")
         opened: list[Database] = []
 
@@ -420,7 +431,7 @@ class TestConnection:
             assert error.path == path
             with pytest.raises(sqlite3.ProgrammingError):
                 opened[0].execute("SELECT 1")
-        with closing(sqlite3.connect(path)) as connection:
+        with committed_database() as connection:
             db = Database(connection, execute_plugins=False)
             assert "first" in db.table_names()
             assert "second" not in db.table_names()
