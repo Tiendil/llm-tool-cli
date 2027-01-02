@@ -24,6 +24,7 @@ At its current stage, this is a personal project of [Tiendil](https://tiendil.or
 - **Journaling and diagnostics** — Report progress and problems through a common output system.
 - **Scoped application resources** — Make resources available throughout the parts of an invocation that need them.
 - **Tool storage and coordination** — Reuse disposable caches, persistent per-user state directories, and exclusive process locks across projects.
+- **SQLite project databases** — Save related changes together while other commands keep reading committed data.
 
 The library also provides reusable subcommands for applications to register:
 
@@ -294,5 +295,10 @@ Use these extension points to adapt the library to your tool:
   The `with` block runs even if locking fails, so check the result first.
 - **[Persistent state and locks](specs/architecture/modules_layout.md#tool-state-directories)** — `ToolStateDirectory` provides contained paths and named locks in the user's state directory.
   Your tool decides what to lock and for how long. Coordination files are separate from dependency lockfiles and can remain after a lock is released.
+- **[SQLite project databases](specs/behavior/sqlite.md)** — With `llm-tool-cli[sqlite]`, your tool defines the schema and queries. The library opens the database and runs pending migrations on first use.
+  - To keep data across cache cleanups, pass a project-relative `directory` to `sqlite.scope()`, such as `config.session_dir` from the [example configuration](#reusable-configuration-elements).
+  - Each `sqlite.write()` commits on success and rolls back on `Err` or an exception. The writer holds the lock from first access until the scope ends.
+  - With `writing=False`, reads share a snapshot. If the database is missing, `sqlite.read()` creates it while `sqlite.read_existing()` skips the callback and returns `Ok(None)`.
+  - If setup fails or the writer lock is busy, retry in a new scope.
 
 See the [specification index](specs/intro.md) for the complete contracts, including [CLI support](specs/behavior/cli.md) and [project paths](specs/behavior/paths.md).

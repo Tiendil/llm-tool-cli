@@ -223,8 +223,22 @@ Cache identity MUST remain independent of payload semantics and persistence repr
 Named locks MUST use `file_locks` and preserve its diagnostics.
 Project operations MUST get the active root from `config.project`.
 Cache storage MUST remain independent of tool identity discovery and runtime settings.
-Consumers MUST decide what to cache, which locks to take and how long to hold them.
+Consumers MUST decide what to cache and how to coordinate access.
 Public `tool_cache.cells` MUST own pure cache-result projections independently of storage effects and output delivery.
+
+### SQLite
+
+The `sqlite` extra MUST provide `sqlite-utils` for queries and migrations.
+Other features MUST work without this extra.
+
+The `sqlite` package MUST manage [project databases](../behavior/sqlite.md), including connections, migrations and transactions.
+It MUST use the runtime cache for disposable databases and `file_locks` to coordinate persistent databases.
+It MUST disable `sqlite-utils` plugins so installed extensions cannot change connection setup.
+It MUST translate SQLite database errors and Pydantic errors in stored data into shared diagnostics.
+
+Consumers MUST supply migrations, queries and row decoding.
+They MUST group changes that commit together in one write callback and keep in-memory state consistent after rollback.
+They MUST validate other inputs outside database callbacks.
 
 ### Tool state directories
 
@@ -329,6 +343,7 @@ Configured boundaries MUST reflect actual ownership/direction and MUST be update
 `subprocesses` MAY depend only on `core`.
 `file_locks` MAY depend on `core` and `paths`; `tool_state` MAY also depend on `file_locks`.
 `runtime` MAY depend on `core`, `protocol` and `tool_cache`.
+`sqlite` MAY depend on `core`, `config.project`, `paths`, `file_locks` and `runtime`.
 `tool_cache` MAY depend on:
 
 - `core`.

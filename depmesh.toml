@@ -10,6 +10,7 @@ paths_python = "@/llm_tool_cli/paths/**/*.py"
 protocol_python = "@/llm_tool_cli/protocol/**/*.py | @/llm_tool_cli/output/**/*.py"
 skills_python = "@/llm_tool_cli/skills/**/*.py"
 cache_python = "@/llm_tool_cli/tool_cache/**/*.py"
+sqlite_python = "@/llm_tool_cli/sqlite/**/*.py"
 
 readme = "@/README.md"
 changelog = "@/CHANGELOG.md"
@@ -32,6 +33,7 @@ dictionary_users = "specifications | python_files | module_layout_metadata | rea
 "spec.behavior.protocol" = "@/specs/behavior/protocol.md"
 "spec.behavior.skills" = "@/specs/behavior/skills.md"
 "spec.behavior.cache" = "@/specs/behavior/cache.md"
+"spec.behavior.sqlite" = "@/specs/behavior/sqlite.md"
 "spec.documentation.changelog" = "@/specs/documentation/changelog.md"
 "spec.documentation.readme" = "@/specs/documentation/readme.md"
 
@@ -66,6 +68,7 @@ rules = [
   "spec.behavior.protocol => protocol_python",
   "spec.behavior.skills => skills_python",
   "spec.behavior.cache => cache_python",
+  "spec.behavior.sqlite => sqlite_python",
   "spec.documentation.changelog => changelog_files",
   "spec.documentation.readme => readme",
 ]
