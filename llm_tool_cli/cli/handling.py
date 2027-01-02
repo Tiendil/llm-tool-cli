@@ -21,10 +21,12 @@ def report_errors_and_exit(
 ) -> NoReturn:
     """Deliver ordered diagnostics through the emitter and exit."""
     emitter = emitter if emitter is not None else StreamOutputEmitter()
-    # Early diagnostics never use the cache. The null device is an unused path
-    # placeholder, without discovery, resolution, or filesystem access.
-    cache = runtime_config.get().cache if runtime_config.is_set() else ToolCache(root=CacheRootPath(Path(os.devnull)))
-    with runtime_config.scope(RuntimeConfig(protocol=protocol, cache=cache)):
+    if runtime_config.is_set():
+        runtime = runtime_config.get().model_copy(update={"protocol": protocol})
+    else:
+        # Early diagnostics need a placeholder without resolving or accessing the cache.
+        runtime = RuntimeConfig(protocol=protocol, cache=ToolCache(root=CacheRootPath(Path(os.devnull))))
+    with runtime_config.scope(runtime):
         emitter.discard()
         emitter.emit([environment_error(error) for error in errors]).unwrap()
         emitter.flush()

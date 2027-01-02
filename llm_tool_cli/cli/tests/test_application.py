@@ -63,16 +63,22 @@ class TestCreateApp:
             obj={"other": "state"},
         )
         assert not runtime_config.is_set()
+        explicit_default = runner.invoke(
+            application, ["--cache-dir", str(default_cache), "nested", "show"], obj={"other": "state"}
+        )
+        assert not runtime_config.is_set()
         unspecified = runner.invoke(application, ["nested", "show"], obj={"other": "state"})
         assert not runtime_config.is_set()
 
-        assert explicit.exit_code == unspecified.exit_code == 0
-        assert explicit.stdout == explicit.stderr == unspecified.stdout == unspecified.stderr == ""
-        assert [(config.protocol, config.cache.root) for config in received] == [
-            (protocol, tmp_path / "custom-cache"),
-            (Protocol.human, default_cache),
+        for result in (explicit, explicit_default, unspecified):
+            assert result.exit_code == 0, result.exception
+            assert result.stdout == result.stderr == ""
+        assert [(config.protocol, config.cache.root, config.cache_dir_overridden) for config in received] == [
+            (protocol, tmp_path / "custom-cache", True),
+            (Protocol.human, default_cache, True),
+            (Protocol.human, default_cache, False),
         ]
-        assert cache_inputs == ["~/custom-cache", None]
+        assert cache_inputs == ["~/custom-cache", str(default_cache), None]
 
     @pytest.mark.parametrize(
         ("failure", "exit_code"),

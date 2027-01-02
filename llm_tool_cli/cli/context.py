@@ -31,7 +31,12 @@ class CommandContext:
             ).unwrap()
         except UnwrapError as error:
             report_errors_and_exit(error.errors, protocol=protocol)
-        context.with_resource(runtime_config.scope(RuntimeConfig(protocol=protocol, cache=ToolCache(root=cache_dir))))
+        runtime = RuntimeConfig(
+            protocol=protocol,
+            cache=ToolCache(root=cache_dir),
+            cache_dir_overridden=cache_input is not None,
+        )
+        context.with_resource(runtime_config.scope(runtime))
         context.with_resource(output.scope(StreamOutputEmitter()))
 
     @property

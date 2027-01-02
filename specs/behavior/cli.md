@@ -90,7 +90,8 @@ Unadapted framework parsing MUST retain its diagnostics.
 ## Invocation context
 
 Command setup MUST make the selected protocol and cache available through output delivery.
-Callers MUST be able to access both without a framework context or an active project.
+Callers MUST also be able to tell whether the user supplied `--cache-dir`, even when the path matches the default.
+These settings MUST be available without a framework context or an active project.
 The [cache root](#cache-directory-option) MUST resolve to an absolute path.
 If resolution fails, setup MUST stop before execution and preserve the caller's runtime and output state.
 Setup MUST report the original diagnostics in the selected protocol.

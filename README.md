@@ -107,6 +107,7 @@ Shared configuration distinguishes three lifetimes:
 
 - **Application identity — `StaticConfig`.** Initialized before CLI parsing, it contains one canonical tool name and an optional default configuration filename.
 - **Command invocation — `RuntimeConfig`.** Holds the output protocol and the `ToolCache` available at `runtime_config.get().cache`.
+  Use `runtime_config.get().cache_dir_overridden` to check whether the caller supplied `--cache-dir`.
   The command context binds the output emitter separately.
 - **Selected project — `ProjectConfig`.** Contains the configuration path and its parent directory.
   Discovery or initialization establishes this binding. Commands that work without a project can skip it.

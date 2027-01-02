@@ -13,6 +13,7 @@ class RuntimeConfig(BaseEntity):
 
     protocol: Protocol
     cache: pydantic.InstanceOf[ToolCache]
+    cache_dir_overridden: bool = False
 
 
 runtime_config = ContextValue[RuntimeConfig]("runtime_config")

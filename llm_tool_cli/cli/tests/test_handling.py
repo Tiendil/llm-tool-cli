@@ -45,7 +45,11 @@ class TestReportErrorsAndExit:
         self, tmp_path: Path, mocker: MockerFixture, existing_runtime: bool, delivery_fails: bool
     ) -> None:
         initialize(name=ToolName("test"))
-        previous = RuntimeConfig(protocol=Protocol.human, cache=ToolCache(root=CacheRootPath(tmp_path / "cache")))
+        previous = RuntimeConfig(
+            protocol=Protocol.human,
+            cache=ToolCache(root=CacheRootPath(tmp_path / "cache")),
+            cache_dir_overridden=True,
+        )
         observed: list[RuntimeConfig] = []
         stream = io.StringIO()
 
@@ -77,7 +81,9 @@ class TestReportErrorsAndExit:
                 assert not runtime_config.is_set()
 
         expected_cache = previous.cache.root if existing_runtime else CacheRootPath(Path(os.devnull))
-        assert [(config.protocol, config.cache.root) for config in observed] == [(Protocol.automation, expected_cache)]
+        assert [(config.protocol, config.cache.root, config.cache_dir_overridden) for config in observed] == [
+            (Protocol.automation, expected_cache, existing_runtime)
+        ]
         assert not runtime_config.is_set()
         if delivery_fails:
             assert not stream.getvalue()
