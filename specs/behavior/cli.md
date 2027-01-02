@@ -39,6 +39,12 @@ Identical initialization MUST succeed unchanged; conflicting names or filenames 
 Options MUST distinguish explicit/unspecified protocol and retain optional unresolved configuration input.
 Absent paths MUST remain absent for later selection.
 
+Callers MUST be able to build a follow-up command prefix from the active settings.
+The prefix MUST start with the canonical tool name, `-p` and the effective protocol.
+It MUST include `--config` and the absolute configuration path if and only if a project is active.
+It MUST end with `--cache-dir` and the resolved cache root if and only if the caller supplied `--cache-dir`.
+Each argument MUST be a separate string without shell quoting.
+
 ## Configuration option
 
 Global `--config PATH` MUST precede the subcommand and parse filesystem paths without:
@@ -91,6 +97,7 @@ Unadapted framework parsing MUST retain its diagnostics.
 
 Command setup MUST make the selected protocol and cache available through output delivery.
 Callers MUST also be able to tell whether the user supplied `--cache-dir`, even when the path matches the default.
+The cache override MUST expose the resolved cache root when the user supplied `--cache-dir` and be absent otherwise.
 These settings MUST be available without a framework context or an active project.
 The [cache root](#cache-directory-option) MUST resolve to an absolute path.
 If resolution fails, setup MUST stop before execution and preserve the caller's runtime and output state.

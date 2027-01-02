@@ -108,6 +108,7 @@ Shared configuration distinguishes three lifetimes:
 - **Application identity — `StaticConfig`.** Initialized before CLI parsing, it contains one canonical tool name and an optional default configuration filename.
 - **Command invocation — `RuntimeConfig`.** Holds the output protocol and the `ToolCache` available at `runtime_config.get().cache`.
   Use `runtime_config.get().cache_dir_overridden` to check whether the caller supplied `--cache-dir`.
+  `runtime_config.get().cache_dir_override` returns the resolved override path or `None`.
   The command context binds the output emitter separately.
 - **Selected project — `ProjectConfig`.** Contains the configuration path and its parent directory.
   Discovery or initialization establishes this binding. Commands that work without a project can skip it.
@@ -268,6 +269,10 @@ Use these extension points to adapt the library to your tool:
 - **Application-owned configuration** — Supply your own schema and defaults to load the active project's configuration.
   See the [configuration contract](specs/behavior/config.md).
 - **Scoped resources** — Add bindings for application-owned resources using the [scoping mechanism](#scoped-resources).
+- **Follow-up commands** — [`llm_tool_cli.cli.context.command_prefix()`](llm_tool_cli/cli/context.py) returns the tool name, `-p` and the active protocol as separate arguments.
+  It includes `--config` for the active project and `--cache-dir` only for an explicit override.
+  Pass the prefix to your logical cell when you create it.
+  For a POSIX shell, quote the complete command once with `shlex.join([*self.prefix, "show", self.item])`.
 - **Journal delivery** — Report progress with `output.get().journal(content="Starting work")`.
   Human and LLM output show one compact line per event.
   In automation output, identify events by `type = "journal"` and read their text from `content`.

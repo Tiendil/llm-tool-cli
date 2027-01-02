@@ -342,7 +342,7 @@ Production MUST NOT import tests, helpers, or development scripts.
 Configured boundaries MUST reflect actual ownership/direction and MUST be updated when new modules change them.
 `subprocesses` MAY depend only on `core`.
 `file_locks` MAY depend on `core` and `paths`; `tool_state` MAY also depend on `file_locks`.
-`runtime` MAY depend on `core`, `protocol` and `tool_cache`.
+`runtime` MAY depend on `core`, `paths`, `protocol` and `tool_cache`.
 `sqlite` MAY depend on `core`, `config.project`, `paths`, `file_locks` and `runtime`.
 `tool_cache` MAY depend on:
 

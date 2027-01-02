@@ -57,7 +57,7 @@ layer = "sqlite"
 
 [[modules]]
 path = "llm_tool_cli.runtime"
-depends_on = ["llm_tool_cli.core", "llm_tool_cli.protocol", "llm_tool_cli.tool_cache"]
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.paths", "llm_tool_cli.protocol", "llm_tool_cli.tool_cache"]
 layer = "runtime"
 
 [[modules]]

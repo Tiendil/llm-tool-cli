@@ -5,6 +5,7 @@ from pathlib import Path
 import typer
 
 from llm_tool_cli.cli.handling import handle_command_errors, report_errors_and_exit
+from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core import settings
 from llm_tool_cli.core.result import UnwrapError
 from llm_tool_cli.output import StreamOutputEmitter, output
@@ -12,6 +13,17 @@ from llm_tool_cli.paths import ProjectConfigPath
 from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.tool_cache import ToolCache, resolve_cache_root
+
+
+def command_prefix() -> list[str]:
+    """Return the active tool name and global options as separate, unquoted arguments."""
+    runtime = runtime_config.get()
+    prefix = [str(settings.static_config.get().tool_name), "-p", runtime.protocol.value]
+    if project_config.is_set():
+        prefix.extend(["--config", str(project_config.get().config_path)])
+    if (cache_dir := runtime.cache_dir_override) is not None:
+        prefix.extend(["--cache-dir", str(cache_dir)])
+    return prefix
 
 
 class CommandContext:

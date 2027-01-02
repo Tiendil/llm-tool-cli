@@ -78,6 +78,11 @@ class TestCreateApp:
             (Protocol.human, default_cache, True),
             (Protocol.human, default_cache, False),
         ]
+        assert [config.cache_dir_override for config in received] == [
+            tmp_path / "custom-cache",
+            default_cache,
+            None,
+        ]
         assert cache_inputs == ["~/custom-cache", str(default_cache), None]
 
     @pytest.mark.parametrize(

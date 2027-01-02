@@ -10,12 +10,13 @@ from typer.core import TyperCommand
 from typer.testing import CliRunner
 
 from llm_tool_cli.cli.application import create_app
-from llm_tool_cli.cli.context import CommandContext, command_context
+from llm_tool_cli.cli.context import CommandContext, command_context, command_prefix
 from llm_tool_cli.cli.errors import InvalidArguments
 from llm_tool_cli.config import BaseConfig
 from llm_tool_cli.config import errors as config_errors
 from llm_tool_cli.config import load_project_config, project_context
 from llm_tool_cli.config.project import ProjectConfig, project_config
+from llm_tool_cli.config.tests.fixtures import runtime_settings
 from llm_tool_cli.core.entities import ExitCode, ToolName
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, UnwrapError
@@ -33,7 +34,30 @@ from llm_tool_cli.protocol.tests.helpers import assert_error_cells
 from llm_tool_cli.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.tool_cache import ToolCache
 
-__all__ = ["isolated_settings"]
+__all__ = ["isolated_settings", "runtime_settings"]
+
+
+@pytest.mark.usefixtures("isolated_settings")
+class TestCommandPrefix:
+    def test_projectless_with_and_without_override(self, runtime_settings: RuntimeConfig) -> None:
+        initialize(name=ToolName("demo"))
+        expected = ["demo", "-p", "human"]
+
+        assert command_prefix() == expected
+        with runtime_config.scope(runtime_settings.replace(cache_dir_overridden=True)):
+            assert command_prefix() == [*expected, "--cache-dir", str(runtime_settings.cache.root)]
+
+    def test_active_project_keeps_paths_as_literal_arguments_in_order(self, tmp_path: Path) -> None:
+        initialize(name=ToolName("example"))
+        config = ProjectConfigPath(tmp_path / "my project's.toml")
+        cache = CacheRootPath(tmp_path / "$shared cache")
+        runtime = RuntimeConfig(protocol=Protocol.llm, cache=ToolCache(root=cache))
+        expected = ["example", "-p", "llm", "--config", str(config)]
+
+        with project_config.scope(ProjectConfig(config_path=config)), runtime_config.scope(runtime):
+            assert command_prefix() == expected
+            with runtime_config.scope(runtime.replace(cache_dir_overridden=True)):
+                assert command_prefix() == [*expected, "--cache-dir", str(cache)]
 
 
 @pytest.mark.usefixtures("isolated_settings")
