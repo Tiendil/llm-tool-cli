@@ -14,6 +14,7 @@ layers = [
     "meta-tests",
     "cli",
     "output",
+    "sqlite",
     "runtime",
     "filesystem_storage",
     "config",
@@ -48,6 +49,11 @@ layer = "cli"
 path = "llm_tool_cli.output"
 depends_on = ["llm_tool_cli.core", "llm_tool_cli.runtime", "llm_tool_cli.protocol", "llm_tool_cli.subprocesses"]
 layer = "output"
+
+[[modules]]
+path = "llm_tool_cli.sqlite"
+depends_on = ["llm_tool_cli.core", "llm_tool_cli.runtime", "llm_tool_cli.config", "llm_tool_cli.paths", "llm_tool_cli.file_locks"]
+layer = "sqlite"
 
 [[modules]]
 path = "llm_tool_cli.runtime"

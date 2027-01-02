@@ -43,5 +43,6 @@ The index MUST be kept complete and accurate when specifications are added, remo
 - `specs/behavior/protocol.md` — Shared output protocols and journal delivery guarantees.
 - `specs/behavior/paths.md` — Filesystem paths and file discovery.
 - `specs/behavior/skills.md` — The contract for loading packaged skill documentation.
+- `specs/behavior/sqlite.md` — SQLite project databases.
 - `specs/documentation/readme.md` — Requirements for the root README.
 - `specs/documentation/changelog.md` — Requirements for maintaining the project changelog.
